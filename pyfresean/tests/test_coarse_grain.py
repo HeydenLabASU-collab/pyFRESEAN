@@ -74,6 +74,7 @@ def test_cg_universe_from_aa_universe():
     assert cg.mapping.n_beads == 3
     assert len(u_cg.trajectory) == 2
 
+
 def test_mapping_built_on_first_access():
     u = _make_protein_universe()
     cg = CoarseGrain(u.atoms)
@@ -145,6 +146,7 @@ def test_build_canonical_mapping_bead_counts():
     assert mapping.bead_types == ["BACK", "SIDE", "BACK"]
     assert mapping.bead_masses[0] == pytest.approx(54.0)
     assert mapping.bead_masses[1] == pytest.approx(12.0)
+
 
 def test_map_positions_matches_hand_com():
     u = _make_protein_universe()
@@ -421,3 +423,269 @@ def test_fresean_runs_on_cg_trajectory():
     )
     analysis.run()
     assert analysis.results.vdos_total.shape[0] == 4
+
+
+def _assert_same_trajectory(left, right, atol=1e-4):
+    assert len(left.trajectory) == len(right.trajectory)
+    for frame in range(len(left.trajectory)):
+        left.trajectory[frame]
+        right.trajectory[frame]
+        np.testing.assert_allclose(
+            left.atoms.positions,
+            right.atoms.positions,
+            atol=atol,
+            rtol=1e-5,
+        )
+        if (
+            left.trajectory.ts.has_velocities
+            or right.trajectory.ts.has_velocities
+        ):
+            np.testing.assert_allclose(
+                left.atoms.velocities,
+                right.atoms.velocities,
+                atol=atol,
+                rtol=1e-5,
+            )
+
+
+def _write_aa_trajectory(universe, tmp_path):
+    topology = tmp_path / "aa.gro"
+    trajectory = tmp_path / "aa.trr"
+    universe.atoms.write(str(topology))
+    with mda.Writer(str(trajectory), n_atoms=universe.atoms.n_atoms) as writer:
+        for _ts in universe.trajectory:
+            writer.write(universe.atoms)
+    return topology, trajectory
+
+
+def test_resolve_cg_workers_and_slices():
+    from pyfresean.coarsegrain.parallel import (
+        iter_frame_slices,
+        resolve_cg_workers,
+    )
+
+    assert resolve_cg_workers(1) == 1
+    assert resolve_cg_workers(-1) >= 1
+    assert resolve_cg_workers(4) == 4
+    with pytest.raises(ValueError, match="n_workers"):
+        resolve_cg_workers(0)
+    with pytest.raises(ValueError, match="n_workers"):
+        resolve_cg_workers(-2)
+
+    frames = list(range(20))
+    in_memory = iter_frame_slices(frames, 2, in_memory=True)
+    on_disk = iter_frame_slices(frames, 2, in_memory=False)
+    assert len(in_memory) == 2
+    assert len(on_disk) == 10
+    assert [frame for chunk in in_memory for frame in chunk] == frames
+    assert [frame for chunk in on_disk for frame in chunk] == frames
+    for chunk in on_disk:
+        assert chunk == sorted(chunk)
+
+
+def _frame_mapping(n_workers):
+    return {"frame_mapping": {"n_workers": n_workers}}
+
+
+def test_frame_mapping_workers_accepts_parallel_dict():
+    from pyfresean.coarsegrain.parallel import frame_mapping_workers
+
+    assert frame_mapping_workers(None) == 1
+    assert frame_mapping_workers(_frame_mapping(2)) == 2
+    assert frame_mapping_workers(_frame_mapping(1)) == 1
+    with pytest.raises(ValueError, match="unknown parallel phase"):
+        frame_mapping_workers({"eigen": {"n_workers": 2}})
+    with pytest.raises(ValueError, match="accepts 'n_workers'"):
+        frame_mapping_workers({"frame_mapping": {"n_jobs": 2}})
+
+
+def test_n_workers_rejects_bad_values():
+    universe = _make_protein_universe(n_frames=2)
+    with pytest.raises(ValueError, match="n_workers"):
+        CoarseGrain.cg_universe(universe, parallel=_frame_mapping(0))
+    with pytest.raises(ValueError, match="n_workers"):
+        CoarseGrain.cg_universe(universe, parallel=_frame_mapping(-2))
+
+
+def test_parallel_in_memory_matches_serial():
+    universe = _make_protein_universe(n_frames=8)
+    frames = [0, 2, 4, 1, 3, 5, 6, 7]
+    _, serial = CoarseGrain.cg_universe(universe, frames=frames)
+    _, parallel = CoarseGrain.cg_universe(
+        universe,
+        frames=frames,
+        select="resid 1",
+        parallel=_frame_mapping(2),
+    )
+    _, serial_sel = CoarseGrain.cg_universe(
+        universe, frames=frames, select="resid 1"
+    )
+    _, parallel_all = CoarseGrain.cg_universe(
+        universe, frames=frames, parallel=_frame_mapping(4)
+    )
+    _assert_same_trajectory(serial, parallel_all)
+    _assert_same_trajectory(serial_sel, parallel)
+
+
+def test_parallel_memory_transform_matches_serial():
+    from pyfresean.transformations import RemoveRigidVelocity
+
+    universe = _make_protein_universe(n_frames=4)
+    universe.trajectory.add_transformations(RemoveRigidVelocity(universe.atoms))
+    _, serial = CoarseGrain.cg_universe(universe)
+    _, parallel = CoarseGrain.cg_universe(universe, parallel=_frame_mapping(2))
+    _assert_same_trajectory(serial, parallel)
+    plain = _make_protein_universe(n_frames=4)
+    _, untransformed = CoarseGrain.cg_universe(plain)
+    parallel.trajectory[0]
+    untransformed.trajectory[0]
+    assert not np.allclose(
+        parallel.atoms.velocities,
+        untransformed.atoms.velocities,
+        atol=1e-5,
+    )
+
+
+def test_parallel_file_matches_serial(tmp_path):
+    universe = _make_protein_universe(n_frames=6)
+    topology, trajectory = _write_aa_trajectory(universe, tmp_path)
+    _, serial = CoarseGrain.cg_universe((topology, trajectory))
+    _, parallel = CoarseGrain.cg_universe(
+        (topology, trajectory), parallel=_frame_mapping(3)
+    )
+    _assert_same_trajectory(serial, parallel)
+
+
+def test_parallel_file_replays_align(tmp_path):
+    from pyfresean.transformations import Align
+
+    universe = _make_protein_universe(n_frames=4)
+    topology, trajectory = _write_aa_trajectory(universe, tmp_path)
+    loaded = mda.Universe(str(topology), str(trajectory))
+    reference = np.array(loaded.atoms.positions, dtype=np.float64, copy=True)
+    reference[:, 0] += 5.0
+    loaded.trajectory.add_transformations(
+        Align(
+            loaded.atoms,
+            reference_positions=reference,
+            center_com=True,
+            rotate=False,
+            place_com_in_box=False,
+        )
+    )
+    cg = CoarseGrain.from_atomgroup(loaded.atoms)
+    plan, _paths, specs = cg._parallel_read_plan()
+    assert plan == "file"
+    assert specs[0]["kind"] == "align"
+    _, serial = CoarseGrain.cg_universe(loaded)
+    _, parallel = CoarseGrain.cg_universe(loaded, parallel=_frame_mapping(2))
+    _assert_same_trajectory(serial, parallel)
+    original = reference.copy()
+    original[:, 0] -= 5.0
+    parallel.trajectory[0]
+    assert not np.allclose(
+        parallel.atoms.positions,
+        cg.map_positions(original),
+        atol=1e-3,
+    )
+
+
+def test_unwrap_without_file_bonds_reads_in_parent(tmp_path):
+    from pyfresean.transformations import Unwrap
+
+    universe = _make_protein_universe(n_frames=2)
+    topology, trajectory = _write_aa_trajectory(universe, tmp_path)
+    loaded = mda.Universe(str(topology), str(trajectory))
+    loaded.add_bonds([(0, 1)])
+    loaded.trajectory.add_transformations(Unwrap(loaded.atoms))
+    plan, _paths, _specs = CoarseGrain.from_atomgroup(
+        loaded.atoms
+    )._parallel_read_plan()
+    assert plan == "memory"
+    _, serial = CoarseGrain.cg_universe(loaded)
+    _, parallel = CoarseGrain.cg_universe(loaded, parallel=_frame_mapping(2))
+    _assert_same_trajectory(serial, parallel)
+
+
+def test_unknown_file_transform_rejects_workers(tmp_path):
+    from MDAnalysis.transformations.base import TransformationBase
+
+    class Boom(TransformationBase):
+        def __init__(self, atomgroup):
+            super().__init__(max_threads=1, parallelizable=True)
+            self.atomgroup = atomgroup
+
+        def __call__(self, ts):
+            return ts
+
+    universe = _make_protein_universe(n_frames=3)
+    topology, trajectory = _write_aa_trajectory(universe, tmp_path)
+    loaded = mda.Universe(str(topology), str(trajectory))
+    loaded.trajectory.add_transformations(Boom(loaded.atoms))
+    _, serial = CoarseGrain.cg_universe(loaded)
+    assert len(serial.trajectory) == 3
+    with pytest.raises(ValueError, match="n_workers=1"):
+        CoarseGrain.cg_universe(loaded, parallel=_frame_mapping(2))
+
+
+def test_parallel_disk_matches_serial(tmp_path):
+    universe = _make_protein_universe(n_frames=6)
+
+    def _run(tag, n_workers):
+        with pytest.warns((TopologyFormatWarning, MissingBeadMassWarning)):
+            return CoarseGrain.cg_universe(
+                universe,
+                output_cg_topology=str(tmp_path / f"{tag}.gro"),
+                output_cg_trajectory=str(tmp_path / f"{tag}.trr"),
+                in_memory=False,
+                parallel=None if n_workers == 1 else _frame_mapping(n_workers),
+            )
+
+    _, serial = _run("serial", 1)
+    _, parallel = _run("parallel", 2)
+    _assert_same_trajectory(serial, parallel)
+
+
+def test_parallel_file_disk_matches_serial(tmp_path):
+    universe = _make_protein_universe(n_frames=4)
+    aa_dir = tmp_path / "aa"
+    aa_dir.mkdir()
+    topology, trajectory = _write_aa_trajectory(universe, aa_dir)
+
+    def _run(tag, n_workers):
+        with pytest.warns((TopologyFormatWarning, MissingBeadMassWarning)):
+            return CoarseGrain.cg_universe(
+                (topology, trajectory),
+                output_cg_topology=str(tmp_path / f"{tag}.gro"),
+                output_cg_trajectory=str(tmp_path / f"{tag}.trr"),
+                in_memory=False,
+                parallel=None if n_workers == 1 else _frame_mapping(n_workers),
+            )
+
+    _, serial = _run("serial", 1)
+    _, parallel = _run("parallel", 2)
+    _assert_same_trajectory(serial, parallel)
+
+
+def test_parallel_benchmark_records_frame_processing():
+    from pyfresean.benchmark_keys import (
+        BENCH_T_ASSEMBLE_UNIVERSE,
+        BENCH_T_CG_TOTAL,
+        BENCH_T_FRAME_PROCESSING,
+        BENCH_T_MAPPING,
+        BENCH_T_WRITE_OUTPUTS,
+    )
+
+    universe = _make_protein_universe(n_frames=4)
+    cg, coarse = CoarseGrain.cg_universe(
+        universe, parallel=_frame_mapping(2), benchmark=True
+    )
+    assert len(coarse.trajectory) == 4
+    timings = cg.benchmark
+    assert timings[BENCH_T_FRAME_PROCESSING] > 0.0
+    assert timings[BENCH_T_CG_TOTAL] == pytest.approx(
+        timings[BENCH_T_MAPPING]
+        + timings[BENCH_T_FRAME_PROCESSING]
+        + timings[BENCH_T_WRITE_OUTPUTS]
+        + timings[BENCH_T_ASSEMBLE_UNIVERSE]
+    )
