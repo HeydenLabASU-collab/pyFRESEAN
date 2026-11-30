@@ -18,6 +18,20 @@ The rules for this file:
 
 ## [Unreleased]
 
+### Added
+- ``cg_universe`` and ``build_universe`` take ``parallel`` with one phase,
+  ``frame_mapping``. ``n_workers`` is the number of mapping processes
+  (default 1). ``chunk`` is how many frames are read and mapped together
+  (default 512). The trajectory is read forward in this process, so its
+  streaming compatible. Above 1 worker, each chunk is mapped in a
+  process pool, at most that many chunks are in flight, and results stay
+  in frame order. Transforms already on the trajectory run during that
+  read. ``in_memory=False`` writes each finished chunk before later
+  chunks are read, and requires both output paths. ``in_memory=True``
+  keeps the mapped frames, builds the universe, then writes any
+  requested files. This pool is separate from MDAnalysis analysis
+  backends and from FRESEAN ``parallel=``. (PR #25)
+
 ### Removed
 - Per-frame and reference-frame centering used to rebuild all-atom
   coordinates from coarse-grained beads. That includes ``centered_mode``,
