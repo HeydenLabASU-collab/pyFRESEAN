@@ -18,6 +18,31 @@ The rules for this file:
 
 ## [Unreleased]
 
+### Added
+- Symmetry-adapted mode analysis (``pyfresean.symmetry``), the
+  pyFRESEAN side of the PoGroPro integration. ``FRESEAN(...,
+  symmetry=basis)`` diagonalizes the group-averaged correlation
+  matrix ``A[C(w)]`` block by block in the irreps of a point group
+  and labels every mode with its irrep (``results.mode_irreps``),
+  degenerate-partner index (``results.mode_degenerate``) and rank in
+  its block (``results.mode_multiple``); ``results.symmetry_epsilon``
+  is the symmetry-deviation ``eps(w)``. ``eigenvalues`` /
+  ``eigenvectors`` keep their layout, so all postprocessing works
+  unchanged. ``SymmetryBasis`` + ``IrrepBlock`` are the contract
+  (unitary ``S`` plus per-irrep column bookkeeping, with ``.npz``
+  exchange); ``cyclic_basis`` builds ``S = R (T_n x I)`` for ``C_n``
+  with the rotation attached to the copy; ``build_basis`` runs
+  PoGroPro's library route live for any point group (``POGROPRO_PATH``
+  locates an uninstalled clone) and ``basis_from_pogropro`` /
+  ``from_assembled`` load PoGroPro's ``AssembledBasis`` or an ``.npz``,
+  including realified complex pairs; ``symmetry_adapted_modes``
+  / ``symmetry_epsilon`` / ``group_average`` work on a stored
+  ``corr_matrix``. ``irrep_cv_lines`` and
+  ``write_plumed_irrep_projection_input`` emit the rotation-invariant
+  ``|z| = sqrt(a^2 + b^2)`` CUSTOM variable for ``E`` pairs, and
+  ``write_plumed_metad_input`` accepts ``args`` / ``extra_lines`` to
+  bias them. (PR #TBD)
+
 ### Removed
 - Per-frame and reference-frame centering used to rebuild all-atom
   coordinates from coarse-grained beads. That includes ``centered_mode``,

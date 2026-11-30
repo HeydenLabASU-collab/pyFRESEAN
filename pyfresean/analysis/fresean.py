@@ -47,6 +47,8 @@ from pyfresean.parallel import (
     build_phase_parallelism,
     resolve_n_jobs,
 )
+from pyfresean.symmetry.adapt import SymmetryModes, symmetry_adapted_modes
+from pyfresean.symmetry.basis import SymmetryBasis
 
 if TYPE_CHECKING:
     from MDAnalysis.core.groups import AtomGroup
@@ -112,6 +114,18 @@ class FRESEAN(AnalysisBase):
                 "corr_matrix": {"n_jobs": 8, "omp_threads": 1},
                 "eigen": {"n_jobs": 1, "omp_threads": 8},
             }
+    symmetry: :class:`~pyfresean.symmetry.SymmetryBasis` or None
+        Optional point-group symmetry-adapted basis ``S`` for the
+        selection (``3 * n_atoms`` DOFs). When given, the eigen step
+        diagonalizes the group-averaged matrix ``A[C̃(ω)]`` block by block
+        in the irreps of the group instead of ``C̃(ω)`` itself; see
+        :mod:`pyfresean.symmetry.adapt`. Trajectory reading, the velocity
+        FFT, the correlation matrix and the VDOS are unchanged. Build the
+        basis with :func:`pyfresean.symmetry.cyclic_basis` (``C_n``) or
+        load one from PoGroPro with
+        :func:`pyfresean.symmetry.basis_from_pogropro` (any point group).
+        The basis must be built in the same frame as the correlation
+        matrix (the aligned reference frame).
     Spectral outputs are configured per :meth:`run` (not at construction).
     See :meth:`run` for ``read_traj``, ``compute_vdos``, ``compute_corr_matrix``,
     and ``compute_modes``.
@@ -150,6 +164,12 @@ class FRESEAN(AnalysisBase):
         * ``avg_temperature``, ``vdos_norm``
         * ``vdos_freqs``, ``vdos_total``
         * ``mode_freqs``, ``eigenvalues``, ``eigenvectors``
+        * with ``symmetry``: ``mode_irreps`` (irrep label per mode),
+          ``mode_degenerate`` (partner index ``μ`` per mode),
+          ``mode_multiple`` (rank within the irrep block), and
+          ``symmetry_epsilon`` (``ε(ω)`` per mode frequency); all
+          ``(n_mode_bins, n)`` except ``symmetry_epsilon``
+          ``(n_mode_bins,)``. ``eigenvectors`` stay in the DOF basis.
         * ``fresean_frame_key`` — frame selection tag for ``read_traj=False``
 
         Time-domain ``velocities`` are not kept after :meth:`_conclude`.
@@ -330,6 +350,7 @@ class FRESEAN(AnalysisBase):
         sigma: float = 10.0,
         lag_symmetrization: LagSymmetrization = "mirror",
         parallel: Optional[Mapping[str, Mapping[str, int]]] = None,
+        symmetry: Optional[SymmetryBasis] = None,
         **kwargs,
     ):
         # the below line must be kept to initialize the AnalysisBase class!
@@ -353,6 +374,19 @@ class FRESEAN(AnalysisBase):
             )
         self.lag_symmetrization = lag_symmetrization
         self._parallel = build_phase_parallelism(parallel)
+        if symmetry is not None and not isinstance(symmetry, SymmetryBasis):
+            raise TypeError(
+                "symmetry must be a pyfresean.symmetry.SymmetryBasis "
+                f"(got {type(symmetry).__name__}); build one with "
+                "cyclic_basis(...) or basis_from_pogropro(...)"
+            )
+        if symmetry is not None and symmetry.n_dof != 3 * self.atomgroup.n_atoms:
+            raise ValueError(
+                f"symmetry basis acts on {symmetry.n_dof} DOFs but the "
+                f"selection has {3 * self.atomgroup.n_atoms}"
+            )
+        self.symmetry = symmetry
+        self._symmetry_modes: Optional[SymmetryModes] = None
         self.benchmark: Optional[dict[str, float]] = None
         self._run_plan: Optional[_FreseanRunPlan] = None
         self._mode_freqs_req: Optional[Sequence[float]] = None
@@ -661,12 +695,23 @@ class FRESEAN(AnalysisBase):
         freq_indices: np.ndarray,
         n_elements: int,
     ) -> tuple[np.ndarray, np.ndarray]:
+        spec = self._phase_parallel("eigen")
+        self._symmetry_modes = None
+        if self.symmetry is not None:
+            modes = symmetry_adapted_modes(
+                corr_matrix,
+                self.symmetry,
+                freq_indices,
+                n_jobs=spec.n_jobs,
+                omp_threads=spec.omp_threads,
+            )
+            self._symmetry_modes = modes
+            return modes.eigenvalues, modes.eigenvectors
         n_bins = int(freq_indices.size)
         eigenvalues = np.empty((n_bins, n_elements), dtype=np.float64)
         eigenvectors = np.empty(
             (n_bins, n_elements, n_elements), dtype=np.float64
         )
-        spec = self._phase_parallel("eigen")
         with blas_thread_context(spec.omp_threads):
             max_workers = resolve_n_jobs(spec.n_jobs)
 
@@ -688,6 +733,21 @@ class FRESEAN(AnalysisBase):
                         )
                     )
         return eigenvalues, eigenvectors
+
+    def _store_symmetry_results(self, modes: Optional[SymmetryModes]) -> None:
+        """Attach irrep bookkeeping (or ``None``) to :attr:`results`."""
+        if self.symmetry is None:
+            return
+        if modes is None:
+            self.results.mode_irreps = None
+            self.results.mode_degenerate = None
+            self.results.mode_multiple = None
+            self.results.symmetry_epsilon = None
+            return
+        self.results.mode_irreps = modes.irreps
+        self.results.mode_degenerate = modes.degenerate
+        self.results.mode_multiple = modes.multiple
+        self.results.symmetry_epsilon = modes.epsilon
 
     def _init_run_metadata(self) -> None:
         n_elements = self.atomgroup.n_atoms * 3
@@ -867,6 +927,7 @@ class FRESEAN(AnalysisBase):
             self.results.mode_freqs = freqs[self._mode_freq_idx]
             self.results.eigenvalues = eigenvalues
             self.results.eigenvectors = eigenvectors
+            self._store_symmetry_results(self._symmetry_modes)
             if t_eigen is not None:
                 self._add_benchmark_time(
                     timings, BENCH_T_EIGEN, time.perf_counter() - t_eigen
@@ -875,6 +936,7 @@ class FRESEAN(AnalysisBase):
             self.results.mode_freqs = None
             self.results.eigenvalues = None
             self.results.eigenvectors = None
+            self._store_symmetry_results(None)
 
         if self.compute_corr_matrix and isinstance(corr_matrix, np.ndarray):
             stored_corr = corr_matrix

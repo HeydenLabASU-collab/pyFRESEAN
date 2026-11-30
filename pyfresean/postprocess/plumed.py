@@ -55,7 +55,9 @@ def plumed_directions(
 
 def _format_pdb_atom_line(atom, coords: Sequence[float]) -> str:
     record = str(getattr(atom, "record_type", "") or "ATOM")
-    chain = str(getattr(atom, "chainID", "") or getattr(atom, "segid", "") or " ")
+    chain = str(
+        getattr(atom, "chainID", "") or getattr(atom, "segid", "") or " "
+    )
     x, y, z = coords
     return (
         f"{record:<6}{int(atom.index) + 1:5d} "
@@ -244,6 +246,8 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
     reference: str = "plumed-mode-input.pdb",
     hills: str = "plumed-mode-metadyn.hills",
     output: str = "plumed-mode-metadyn.out",
+    args: Optional[Sequence[str]] = None,
+    extra_lines: Sequence[str] = (),
 ) -> None:
     """Write a well-tempered metadynamics script on the mode projections.
 
@@ -256,9 +260,18 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
 
     Height, bias factor, and temperature default to 0.1 kJ/mol, 10,
     and 300 K.
+
+    ``args`` names the collective variables to bias (default
+    ``pca.eig-1 … pca.eig-<len(sigmas)>``); ``extra_lines`` are PLUMED
+    lines inserted between ``PCAVARS`` and ``METAD``, for example the
+    ``CUSTOM`` definitions from :func:`irrep_cv_lines` that combine an
+    ``E`` pair into ``|z|``. One ``sigma`` is needed per entry of
+    ``args``.
     """
     widths = [float(value) for value in sigmas]
-    if not widths or any(not np.isfinite(value) or value <= 0.0 for value in widths):
+    if not widths or any(
+        not np.isfinite(value) or value <= 0.0 for value in widths
+    ):
         raise ValueError("sigmas must be positive and finite")
     if not np.isfinite(height) or height <= 0.0:
         raise ValueError("height must be positive and finite")
@@ -268,10 +281,23 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
         raise ValueError("temperature must be positive and finite")
 
     pace = _deposition_steps(timestep, deposition)
-    arguments = ",".join(f"pca.eig-{index}" for index in range(1, len(widths) + 1))
+    if args is None:
+        names = [f"pca.eig-{index}" for index in range(1, len(widths) + 1)]
+    else:
+        names = [str(name) for name in args]
+        if len(names) != len(widths):
+            raise ValueError(
+                f"args lists {len(names)} collective variables but sigmas "
+                f"has {len(widths)} widths"
+            )
+    arguments = ",".join(names)
+    extra = "".join(f"{line.rstrip()}\n" for line in extra_lines)
+    if extra:
+        extra += "\n"
     text = (
         f"PCAVARS REFERENCE={reference} TYPE=OPTIMAL LABEL=pca\n"
         "\n"
+        f"{extra}"
         "METAD ...\n"
         "LABEL=metad\n"
         f"ARG={arguments}\n"
@@ -289,3 +315,144 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
     )
     with open(path, "w", encoding="utf-8") as writer:
         writer.write(text)
+
+
+# ---------------------------------------------------------------------------
+# Symmetry-adapted (irrep-labelled) modes
+# ---------------------------------------------------------------------------
+
+
+def irrep_cv_lines(
+    irreps: Sequence[str],
+    degenerate: Sequence[int],
+    multiple: Sequence[int],
+    mode_indices: Sequence[int],
+    *,
+    label: str = "pca",
+) -> tuple[list[str], list[str]]:
+    """PLUMED collective variables for a set of irrep-labelled modes.
+
+    ``irreps``, ``degenerate`` and ``multiple`` are the per-mode arrays
+    of one frequency bin from a symmetry-adapted run
+    (``results.mode_irreps[k]``, ``results.mode_degenerate[k]``,
+    ``results.mode_multiple[k]``). ``mode_indices`` are the modes written
+    to the PLUMED mode PDB, in that order, so mode ``mode_indices[j]`` is
+    ``<label>.eig-<j+1>``.
+
+    Modes of a non-degenerate irrep (``A``, ``B``) are used as they are.
+    The two degenerate partners of one ``E`` multiple (same irrep, same
+    ``multiple``, ``degenerate`` 0 and 1) are combined into the
+    rotation-invariant ``|z| = sqrt(a² + b²)`` with a ``CUSTOM`` line,
+    because biasing ``a`` and ``b`` separately would bias the ``n``
+    symmetry-equivalent open states unequally. A degenerate partner whose
+    sibling is not in ``mode_indices`` raises ``ValueError``. Irreps of
+    dimension three or more are combined the same way over all their
+    listed partners (``|z| = sqrt(Σ_μ s_μ²)``).
+
+    Returns
+    -------
+    lines : list of str
+        PLUMED lines defining the combined variables (empty if none).
+    args : list of str
+        Names to bias or print: ``<label>.eig-<j>`` for single modes and
+        ``z<irrep>_<multiple>`` for combined ones, in the order of first
+        appearance in ``mode_indices``.
+    """
+    irreps = [str(s) for s in irreps]
+    degenerate = [int(d) for d in degenerate]
+    multiple = [int(m) for m in multiple]
+    selected = [int(i) for i in mode_indices]
+    if not selected:
+        raise ValueError("mode_indices must contain at least one mode")
+    n_modes = len(irreps)
+    if len(degenerate) != n_modes or len(multiple) != n_modes:
+        raise ValueError(
+            "irreps, degenerate and multiple must have one entry per mode"
+        )
+
+    eig_name = {mode: f"{label}.eig-{j + 1}" for j, mode in enumerate(selected)}
+    # group selected modes by (irrep, multiple)
+    groups: dict[tuple[str, int], list[int]] = {}
+    order: list[tuple[str, int]] = []
+    for mode in selected:
+        if mode < 0 or mode >= n_modes:
+            raise ValueError(f"mode index {mode} out of range")
+        key = (irreps[mode], multiple[mode])
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(mode)
+
+    # how many partners does each (irrep, multiple) have in the full set?
+    full_count: dict[tuple[str, int], int] = {}
+    for mode in range(n_modes):
+        key = (irreps[mode], multiple[mode])
+        full_count[key] = full_count.get(key, 0) + 1
+
+    lines: list[str] = []
+    args: list[str] = []
+    for key in order:
+        members = groups[key]
+        d = full_count[key]
+        if d == 1:
+            args.append(eig_name[members[0]])
+            continue
+        if len(members) != d:
+            missing = d - len(members)
+            raise ValueError(
+                f"irrep {key[0]!r} multiple {key[1]} has {d} degenerate "
+                f"partners but only {len(members)} are in mode_indices "
+                f"({missing} missing); include all partners so the "
+                "rotation-invariant |z| can be formed"
+            )
+        members = sorted(members, key=lambda mode: degenerate[mode])
+        name = f"z{key[0]}_{key[1] + 1}"
+        var_names = "xyzabcdefghijklmnopqrstuvw"
+        if d > len(var_names):
+            raise ValueError("too many degenerate partners for a CUSTOM line")
+        func = "sqrt(" + "+".join(f"{v}*{v}" for v in var_names[:d]) + ")"
+        arg = ",".join(eig_name[mode] for mode in members)
+        lines.append(f"{name}: CUSTOM ARG={arg} FUNC={func} PERIODIC=NO")
+        args.append(name)
+    return lines, args
+
+
+def write_plumed_irrep_projection_input(
+    path: str,
+    irreps: Sequence[str],
+    degenerate: Sequence[int],
+    multiple: Sequence[int],
+    mode_indices: Sequence[int],
+    *,
+    reference: str = "plumed-mode-input.pdb",
+    output: str = "plumed-mode-projection.out",
+    stride: int = 1000,
+) -> list[str]:
+    """Write a PLUMED script printing irrep-aware mode projections.
+
+    Like :func:`write_plumed_projection_input`, but ``E`` pairs written
+    to the mode PDB are printed as ``|z|`` (see :func:`irrep_cv_lines`)
+    alongside their raw ``pca.eig-*`` components. Returns the list of
+    collective-variable names that :func:`write_plumed_metad_input` can
+    take as ``args`` (with the matching ``extra_lines``).
+    """
+    lines, args = irrep_cv_lines(irreps, degenerate, multiple, mode_indices)
+    raw = [f"pca.eig-{index}" for index in range(1, len(mode_indices) + 1)]
+    printed = ",".join(dict.fromkeys(raw + args))
+    body = "".join(f"{line}\n" for line in lines)
+    if body:
+        body = (
+            "\n# Rotation-invariant combinations of degenerate partners\n"
+            + body
+        )
+    text = (
+        "# Import the file containing the eigenvectors\n"
+        f"PCAVARS REFERENCE={reference} TYPE=OPTIMAL LABEL=pca\n"
+        f"{body}"
+        "\n"
+        "# Print the displacement projections\n"
+        f"PRINT ARG={printed} FILE={output} STRIDE={stride}\n"
+    )
+    with open(path, "w", encoding="utf-8") as writer:
+        writer.write(text)
+    return args

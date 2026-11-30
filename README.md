@@ -62,6 +62,53 @@ print(analysis.results.vdos_total)
 
 See also the minimal notebooks in [`examples/`](examples/).
 
+### Symmetry-adapted modes (PoGroPro)
+
+For a homo-oligomer with point-group symmetry, pass a symmetry-adapted
+basis and the eigen step block-diagonalizes the correlation matrix by
+irreducible representation (irrep). Each mode is labelled with its irrep,
+degenerate partners share eigenvalues, and `symmetry_epsilon` reports how
+far `C(ω)` is from exact symmetry at each frequency.
+
+```python
+from pyfresean import FRESEAN, cyclic_basis
+from pyfresean.postprocess import write_plumed_irrep_projection_input
+
+# C3 trimer: three copies of the asymmetric unit, atoms listed in
+# matching order inside each copy; positions in the aligned frame
+sel = u.select_atoms("protein")
+copies = [sel.select_atoms(f"segid {s}") for s in ("A", "B", "C")]
+basis = cyclic_basis(sel, copies)           # S = R (T_3 ⊗ I), axis fitted
+print(basis.summary())
+
+analysis = FRESEAN(u, select="protein", n_corr=500, symmetry=basis)
+analysis.run(compute_modes=[0.0])
+res = analysis.results
+res.mode_irreps[0]        # "A" / "E" per mode
+res.mode_degenerate[0]    # 0 / 1 for the two partners of an E pair
+res.symmetry_epsilon[0]   # ε(ω=0)
+```
+
+`cyclic_basis` covers `C_n`. Every other point group (`D_n`, `T`, `O`,
+`I`, …) comes from [PoGroPro](https://github.com/HeydenLabASU-collab/PoGroSym):
+
+```python
+from pyfresean.symmetry import build_basis, basis_from_pogropro
+
+# live: library -> frame fit -> bead permutations -> S  (needs PoGroPro
+# importable, or POGROPRO_PATH=<clone>)
+basis = build_basis(sel, "D3", library_dir="<clone>/05-PoGroSym/library")
+
+# or load a basis built elsewhere (PoGroPro AssembledBasis, or an .npz
+# written by SymmetryBasis.to_npz)
+basis = basis_from_pogropro("basis_D3.npz")
+```
+
+The exchange format is documented in `pyfresean.symmetry.pogropro`. For
+metadynamics on an `E` pair use `irrep_cv_lines` to form the
+rotation-invariant `|z| = sqrt(a² + b²)` and pass its lines to
+`write_plumed_metad_input(..., args=..., extra_lines=...)`.
+
 ### Tests
 
 ```bash
