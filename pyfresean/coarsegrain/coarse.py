@@ -28,11 +28,11 @@ from pyfresean.benchmark_keys import (
     new_cg_benchmark_timings,
 )
 from pyfresean.coarsegrain.parallel import (
-    bond_count,
+    frame_mapping_chunk,
     frame_mapping_workers,
-    iter_frame_slices,
-    run_ordered,
-    transform_specs,
+    iter_selected_frames,
+    map_bead_frames,
+    run_chunks,
 )
 from pyfresean.exceptions import MissingBeadMassWarning, TopologyFormatWarning
 
@@ -213,12 +213,22 @@ class CoarseGrain:
     ) -> CoarseGrain:
         trajectory = atomgroup.universe.trajectory
         if trajectory is not None:
-            if reference < 0 or reference >= len(trajectory):
+            if reference < 0:
                 raise ValueError(
-                    f"reference frame {reference} out of range for trajectory "
-                    f"with {len(trajectory)} frames"
+                    "reference frame must be >= 0; " f"got {reference!r}"
                 )
-            trajectory[reference]
+            try:
+                trajectory[reference]
+            except IndexError as exc:
+                raise ValueError(
+                    f"reference frame {reference} is out of range"
+                ) from exc
+            except (TypeError, AttributeError, NotImplementedError) as exc:
+                if reference != 0:
+                    raise ValueError(
+                        "reference frame requires a trajectory that "
+                        f"supports indexing; got {reference!r}"
+                    ) from exc
         cg = cls(
             atomgroup=atomgroup, n_constraints=n_constraints, method=method
         )
@@ -352,8 +362,9 @@ class CoarseGrain:
             If set, write the CG topology. ``.top`` / ``.itp`` store bead masses;
             other formats trigger a :class:`~pyfresean.exceptions.TopologyFormatWarning`.
         in_memory
-            If ``False``, stream to ``output_cg_topology`` and ``output_cg_trajectory``
-            without holding the full CG trajectory in RAM (both outputs required).
+            If ``False``, write each finished chunk to ``output_cg_topology``
+            and ``output_cg_trajectory`` without holding the full CG
+            trajectory in RAM (both outputs required).
         reference
             Trajectory frame index stored on the mapping (default first frame).
             Bead membership does not depend on coordinates.
@@ -364,24 +375,19 @@ class CoarseGrain:
             on :attr:`CoarseGrain.benchmark`.
         parallel
             Optional phase dict. The only phase is ``frame_mapping``.
-            ``n_workers`` is the number of mapping processes. ``1``
-            (default) keeps the serial loop. ``-1`` uses every CPU.
-            ``2`` or more maps contiguous frame slices in a process pool.
-            In-memory runs stack those slices, then build the universe.
-            Disk runs (``in_memory=False``) write each slice in order and
-            keep at most ``n_workers`` slices in flight::
+            ``n_workers`` is the number of mapping processes (default 1).
+            ``chunk`` is how many frames are read and mapped together
+            (default 512). The trajectory is read forward in this process
+            and its length is not required. ``n_workers`` above 1 maps
+            each chunk in a process pool, with at most that many chunks
+            in flight, and keeps results in frame order. Transforms
+            already registered on the trajectory run during that read::
 
-                parallel={"frame_mapping": {"n_workers": 4}}
+                parallel={"frame_mapping": {"n_workers": 4, "chunk": 128}}
 
-            File trajectories are reopened in each worker, which can
-            replay ``Unwrap``, ``Align``, and ``RemoveRigidVelocity``.
-            If ``Unwrap`` needs bonds that are not stored in the topology
-            file, frames are read in the parent instead. Any other
-            transform on a file trajectory raises; use ``n_workers=1``.
-            In-memory trajectories are read in the parent so the
-            transforms already registered there still run. This pool is
-            separate from MDAnalysis analysis backends and from FRESEAN
-            ``parallel=``. There is no ``n_jobs`` or ``omp_threads`` entry.
+            This pool is separate from MDAnalysis analysis backends and
+            from FRESEAN ``parallel=``. There is no ``n_jobs`` or
+            ``omp_threads`` entry.
 
         Returns
         -------
@@ -546,30 +552,21 @@ class CoarseGrain:
             "Martini coarse-graining (method='martini') is not implemented yet."
         )
 
-    @staticmethod
-    def _weighted_com(
-        positions: np.ndarray,
-        masses: Sequence[float],
-        indices: np.ndarray,
-    ) -> np.ndarray:
-        weights = np.asarray(masses, dtype=np.float64)[indices]
-        coords = positions[indices]
-        total = np.sum(weights)
-        if total <= 0:
-            raise ValueError("bead mass must be positive")
-        com = np.average(coords, axis=0, weights=weights)
-        return np.asarray(com, dtype=np.float32)
-
     def map_positions(self, positions: np.ndarray) -> np.ndarray:
-        mapping = self._ensure_mapping()
-        masses = self._atom_masses()
-        return np.asarray(
-            [
-                self._weighted_com(positions, masses, indices)
-                for indices in mapping.atom_indices
-            ],
-            dtype=np.float64,
+        coords = np.asarray(positions)
+        if coords.ndim != 2 or coords.shape[-1] != 3:
+            raise ValueError(
+                "expected positions shape (n_atoms, 3), "
+                f"got {coords.shape}"
+            )
+        bead_indices, masses = self._bead_task_arrays()
+        bead_pos, _velocities = map_bead_frames(
+            coords[None, ...],
+            None,
+            bead_indices,
+            masses,
         )
+        return np.asarray(bead_pos[0], dtype=np.float64)
 
     def map_velocities(self, velocities: np.ndarray) -> np.ndarray:
         return self.map_positions(velocities)
@@ -769,17 +766,169 @@ class CoarseGrain:
                     universe.trajectory.ts.dimensions = dimensions[frame_idx]
                 writer.write(universe.atoms)
 
-    def _resolve_frame_list(
-        self,
-        trajectory,
-        start: Optional[int],
-        stop: Optional[int],
-        step: Optional[int],
-        frames: Optional[Iterable[int]],
-    ) -> list[int]:
+    def _iter_frames(self, start, stop, step, frames):
+        """Yield each selected frame with the reader already on it.
+
+        An explicit ``frames`` sequence is read by index. Otherwise the
+        trajectory is walked forward. Neither path calls ``len``.
+        """
+        trajectory = self.atomgroup.universe.trajectory
         if frames is not None:
-            return list(frames)
-        return list(range(len(trajectory)))[slice(start, stop, step)]
+            for frame in frames:
+                trajectory[int(frame)]
+                yield int(frame)
+            return
+        yield from iter_selected_frames(trajectory, start, stop, step)
+
+    def _iter_chunks(self, start, stop, step, frames, chunk: int):
+        """Read up to ``chunk`` frames and yield one stacked array."""
+        trajectory = self.atomgroup.universe.trajectory
+        atoms = self.atomgroup
+        chunk_pos = None
+        chunk_vel = None
+        dims: list = []
+        filled = 0
+        for _frame in self._iter_frames(start, stop, step, frames):
+            coords = np.asarray(atoms.positions, dtype=np.float64)
+            has_vel = bool(trajectory.ts.has_velocities)
+            if chunk_pos is None:
+                chunk_pos = np.empty(
+                    (chunk, coords.shape[0], 3), dtype=np.float64
+                )
+                chunk_vel = np.empty_like(chunk_pos) if has_vel else None
+            chunk_pos[filled] = coords
+            if chunk_vel is not None:
+                chunk_vel[filled] = atoms.velocities
+            box = trajectory.ts.dimensions
+            dims.append(
+                None
+                if box is None
+                else np.asarray(box, dtype=np.float32).copy()
+            )
+            filled += 1
+            if filled == chunk:
+                yield chunk_pos, chunk_vel, dims
+                chunk_pos = None
+                chunk_vel = None
+                dims = []
+                filled = 0
+        if filled and chunk_pos is not None:
+            velocities = (
+                None if chunk_vel is None else chunk_vel[:filled].copy()
+            )
+            yield chunk_pos[:filled].copy(), velocities, dims
+
+    def _chunk_tasks(self, start, stop, step, frames, chunk: int):
+        bead_indices, masses = self._bead_task_arrays()
+        for positions, velocities, dimensions in self._iter_chunks(
+            start, stop, step, frames, chunk
+        ):
+            yield {
+                "positions": positions,
+                "velocities": velocities,
+                "dimensions": dimensions,
+                "bead_indices": bead_indices,
+                "masses": masses,
+            }
+
+    def _chunks_to_disk(
+        self,
+        tasks,
+        n_workers: int,
+        output_top: str,
+        output_traj: str,
+        timings: Optional[dict[str, float]],
+    ) -> mda.Universe:
+        scratch = self.empty_cg_universe(n_frames=1)
+        state = {"writer": None, "index": 0}
+
+        def consume(result) -> None:
+            if state["writer"] is None:
+                state["writer"] = mda.Writer(
+                    output_traj, n_atoms=scratch.atoms.n_atoms
+                )
+            bead_pos, bead_vel, dims = result
+            for i in range(bead_pos.shape[0]):
+                self._write_one_cg_frame(
+                    state["writer"],
+                    scratch,
+                    state["index"],
+                    output_top,
+                    bead_pos[i],
+                    None if bead_vel is None else bead_vel[i],
+                    dims[i],
+                )
+                state["index"] += 1
+
+        try:
+            run_chunks(
+                tasks,
+                n_workers,
+                consume,
+                consume_is_write=True,
+                timings=timings,
+            )
+        finally:
+            writer = state["writer"]
+            if writer is not None:
+                writer.close()
+        if state["index"] == 0:
+            return self.empty_cg_universe(n_frames=0)
+        if timings is not None:
+            t_assemble = time.perf_counter()
+        universe = self._load_cg_universe_from_disk(output_top, output_traj)
+        if timings is not None:
+            timings[BENCH_T_ASSEMBLE_UNIVERSE] += (
+                time.perf_counter() - t_assemble
+            )
+        return universe
+
+    def _chunks_to_memory(
+        self,
+        tasks,
+        n_workers: int,
+        timings: Optional[dict[str, float]],
+        *,
+        keep_dimensions: bool,
+    ):
+        pos_parts = []
+        vel_parts = []
+        dimensions_list: list = []
+        has_velocities = None
+
+        def consume(result) -> None:
+            nonlocal has_velocities
+            bead_pos, bead_vel, dims = result
+            if has_velocities is None:
+                has_velocities = bead_vel is not None
+            pos_parts.append(np.asarray(bead_pos, dtype=np.float32))
+            if has_velocities:
+                vel_parts.append(np.asarray(bead_vel, dtype=np.float32))
+            if keep_dimensions:
+                dimensions_list.extend(dims)
+
+        run_chunks(
+            tasks,
+            n_workers,
+            consume,
+            consume_is_write=False,
+            timings=timings,
+        )
+        if not pos_parts:
+            return None
+        positions = (
+            pos_parts[0]
+            if len(pos_parts) == 1
+            else np.concatenate(pos_parts, axis=0)
+        )
+        velocities = None
+        if has_velocities:
+            velocities = (
+                vel_parts[0]
+                if len(vel_parts) == 1
+                else np.concatenate(vel_parts, axis=0)
+            )
+        return positions, velocities, dimensions_list, bool(has_velocities)
 
     def _fill_scratch_frame(
         self,
@@ -817,113 +966,12 @@ class CoarseGrain:
                 scratch.atoms.write(output_top)
         writer.write(scratch.atoms)
 
-    def _cg_universe_to_disk(
-        self,
-        frame_list: list[int],
-        output_top: str,
-        output_traj: str,
-        timings: Optional[dict[str, float]] = None,
-    ) -> mda.Universe:
-        trajectory = self.atomgroup.universe.trajectory
-        ag = self.atomgroup
-        scratch = self.empty_cg_universe(n_frames=1)
-        has_velocities = None
-
-        with mda.Writer(output_traj, n_atoms=scratch.atoms.n_atoms) as writer:
-            for frame_idx, frame in enumerate(frame_list):
-                if timings is not None:
-                    t_process = time.perf_counter()
-                trajectory[frame]
-                bead_pos = self.map_positions(ag.positions)
-                if has_velocities is None:
-                    has_velocities = trajectory.ts.has_velocities
-                bead_vel = (
-                    self.map_velocities(ag.velocities)
-                    if has_velocities
-                    else None
-                )
-                dims = trajectory.ts.dimensions
-                box = (
-                    None if dims is None else np.asarray(dims, dtype=np.float32)
-                )
-                if timings is not None:
-                    timings[BENCH_T_FRAME_PROCESSING] += (
-                        time.perf_counter() - t_process
-                    )
-                    t_write = time.perf_counter()
-                self._write_one_cg_frame(
-                    writer,
-                    scratch,
-                    frame_idx,
-                    output_top,
-                    bead_pos,
-                    bead_vel,
-                    box,
-                )
-                if timings is not None:
-                    timings[BENCH_T_WRITE_OUTPUTS] += (
-                        time.perf_counter() - t_write
-                    )
-
-        if timings is not None:
-            t_assemble = time.perf_counter()
-        universe = self._load_cg_universe_from_disk(output_top, output_traj)
-        if timings is not None:
-            timings[BENCH_T_ASSEMBLE_UNIVERSE] += (
-                time.perf_counter() - t_assemble
-            )
-        return universe
-
     def _write_cg_outputs(
         self,
         output_cg_map: Optional[str] = None,
     ) -> None:
         if output_cg_map is not None:
             self.save_mapping(output_cg_map)
-
-    def _file_trajectory_paths(self):
-        """Return ``(topology, trajectory)`` when both live on disk."""
-        universe = self.atomgroup.universe
-        trajectory = universe.trajectory
-        if isinstance(trajectory, MemoryReader):
-            return None
-        filename = getattr(trajectory, "filename", None)
-        topology = getattr(universe, "filename", None)
-        if not filename or not topology:
-            return None
-        if isinstance(filename, (list, tuple)):
-            filename = [str(path) for path in filename]
-        else:
-            filename = str(filename)
-        return str(topology), filename
-
-    def _parallel_read_plan(self):
-        """Choose worker file reads or parent reads.
-
-        File trajectories with no transforms, or with replayable transforms
-        whose topology still matches the file, are read in the workers.
-        ``Unwrap`` falls back to the parent when the open universe has a
-        different bond count than a fresh load of the same files (bonds
-        guessed only in memory are not in a ``.gro``). In-memory
-        trajectories are always read in the parent.
-        """
-        paths = self._file_trajectory_paths()
-        if paths is None:
-            return "memory", None, None
-        raw = getattr(
-            self.atomgroup.universe.trajectory, "transformations", None
-        )
-        if not raw:
-            return "file", paths, []
-        if not isinstance(raw, (list, tuple)):
-            raw = [raw]
-        specs = transform_specs(raw)
-        if any(spec["kind"] == "unwrap" for spec in specs):
-            probe = mda.Universe(paths[0], paths[1])
-            parent_bonds = bond_count(self.atomgroup.universe)
-            if parent_bonds != bond_count(probe):
-                return "memory", None, None
-        return "file", paths, specs
 
     def _bead_task_arrays(self):
         mapping = self._ensure_mapping()
@@ -933,174 +981,6 @@ class CoarseGrain:
             for indices in mapping.atom_indices
         ]
         return bead_indices, masses
-
-    def _memory_slice_task(self, frames, bead_indices, masses) -> dict:
-        trajectory = self.atomgroup.universe.trajectory
-        atoms = self.atomgroup
-        positions = []
-        velocities = []
-        dimensions = []
-        has_velocities = None
-        for frame in frames:
-            trajectory[frame]
-            positions.append(
-                np.asarray(atoms.positions, dtype=np.float64).copy()
-            )
-            if has_velocities is None:
-                has_velocities = bool(trajectory.ts.has_velocities)
-            if has_velocities:
-                velocities.append(
-                    np.asarray(atoms.velocities, dtype=np.float64).copy()
-                )
-            dims = trajectory.ts.dimensions
-            dimensions.append(
-                None
-                if dims is None
-                else np.asarray(dims, dtype=np.float32).copy()
-            )
-        return {
-            "kind": "memory",
-            "positions": np.asarray(positions, dtype=np.float64),
-            "velocities": (
-                np.asarray(velocities, dtype=np.float64)
-                if has_velocities
-                else None
-            ),
-            "dimensions": dimensions,
-            "bead_indices": bead_indices,
-            "masses": masses,
-        }
-
-    def _file_slice_task(
-        self, frames, paths, specs, bead_indices, masses
-    ) -> dict:
-        topology, trajectory = paths
-        return {
-            "kind": "file",
-            "topology": topology,
-            "trajectory": trajectory,
-            "frames": [int(frame) for frame in frames],
-            "atom_ix": np.asarray(self.atomgroup.ix, dtype=np.int64),
-            "transforms": specs,
-            "bead_indices": bead_indices,
-            "masses": masses,
-        }
-
-    def _run_frame_slices(
-        self,
-        slices: list[list[int]],
-        n_workers: int,
-        timings: Optional[dict[str, float]],
-        consume,
-        *,
-        consume_is_write: bool,
-    ) -> None:
-        plan, paths, specs = self._parallel_read_plan()
-        bead_indices, masses = self._bead_task_arrays()
-
-        def make_task(index: int) -> dict:
-            frames = slices[index]
-            if plan == "file":
-                return self._file_slice_task(
-                    frames, paths, specs, bead_indices, masses
-                )
-            return self._memory_slice_task(frames, bead_indices, masses)
-
-        run_ordered(
-            len(slices),
-            min(n_workers, len(slices)),
-            make_task,
-            consume,
-            consume_is_write=consume_is_write,
-            timings=timings,
-        )
-
-    def _parallel_in_memory(
-        self,
-        frame_list: list[int],
-        n_workers: int,
-        timings: Optional[dict[str, float]],
-        *,
-        keep_dimensions: bool,
-    ):
-        slices = iter_frame_slices(frame_list, n_workers, in_memory=True)
-        positions = []
-        velocities = []
-        dimensions_list: list[Optional[np.ndarray]] = []
-        has_velocities = None
-
-        def consume(result) -> None:
-            nonlocal has_velocities
-            bead_pos, bead_vel, dims = result
-            if has_velocities is None:
-                has_velocities = bead_vel is not None
-            for frame_idx in range(bead_pos.shape[0]):
-                positions.append(
-                    np.asarray(bead_pos[frame_idx], dtype=np.float64)
-                )
-                if keep_dimensions:
-                    dimensions_list.append(dims[frame_idx])
-                if has_velocities:
-                    velocities.append(
-                        np.asarray(bead_vel[frame_idx], dtype=np.float64)
-                    )
-
-        self._run_frame_slices(
-            slices,
-            n_workers,
-            timings,
-            consume,
-            consume_is_write=False,
-        )
-        return positions, velocities, dimensions_list, bool(has_velocities)
-
-    def _cg_universe_to_disk_parallel(
-        self,
-        frame_list: list[int],
-        output_top: str,
-        output_traj: str,
-        n_workers: int,
-        timings: Optional[dict[str, float]] = None,
-    ) -> mda.Universe:
-        slices = iter_frame_slices(frame_list, n_workers, in_memory=False)
-        scratch = self.empty_cg_universe(n_frames=1)
-        out_index = 0
-        with mda.Writer(output_traj, n_atoms=scratch.atoms.n_atoms) as writer:
-
-            def consume(result) -> None:
-                nonlocal out_index
-                bead_pos, bead_vel, dims = result
-                for frame_idx in range(bead_pos.shape[0]):
-                    velocities = (
-                        None if bead_vel is None else bead_vel[frame_idx]
-                    )
-                    self._write_one_cg_frame(
-                        writer,
-                        scratch,
-                        out_index,
-                        output_top,
-                        bead_pos[frame_idx],
-                        velocities,
-                        dims[frame_idx],
-                    )
-                    out_index += 1
-
-            self._run_frame_slices(
-                slices,
-                n_workers,
-                timings,
-                consume,
-                consume_is_write=True,
-            )
-
-        if timings is not None:
-            t_assemble = time.perf_counter()
-        universe = self._load_cg_universe_from_disk(output_top, output_traj)
-        if timings is not None:
-            timings[BENCH_T_ASSEMBLE_UNIVERSE] += (
-                time.perf_counter() - t_assemble
-            )
-        return universe
 
     def build_universe(
         self,
@@ -1131,29 +1011,15 @@ class CoarseGrain:
             Optional timing dict populated when benchmarking. When omitted and
             ``benchmark=True``, a new dict is created on this instance.
         parallel
-            See :meth:`cg_universe`. ``frame_mapping`` sets the process
-            count. Omit it to keep the serial frame loop.
+            See :meth:`cg_universe`. ``frame_mapping`` sets ``n_workers``
+            and ``chunk``. Omit it to map groups of 512 frames here.
         """
         if benchmark and timings is None:
             timings = new_cg_benchmark_timings()
         self._ensure_mapping(timings=timings)
-        trajectory = self.atomgroup.universe.trajectory
-        ag = self.atomgroup
-        frame_list = self._resolve_frame_list(
-            trajectory, start, stop, step, frames
-        )
         n_proc = frame_mapping_workers(parallel)
-        if frame_list:
-            n_proc = min(n_proc, len(frame_list))
-
-        if not frame_list:
-            if timings is not None:
-                t_write = time.perf_counter()
-            self._write_cg_outputs(output_cg_map)
-            if timings is not None:
-                timings[BENCH_T_WRITE_OUTPUTS] += time.perf_counter() - t_write
-                self.benchmark = finalize_cg_benchmark(timings)
-            return self.empty_cg_universe(n_frames=0)
+        chunk = frame_mapping_chunk(parallel)
+        tasks = self._chunk_tasks(start, stop, step, frames, chunk)
 
         if not in_memory:
             if output_cg_trajectory is None or output_cg_topology is None:
@@ -1161,21 +1027,13 @@ class CoarseGrain:
                     "in_memory=False requires both output_cg_trajectory and "
                     "output_cg_topology"
                 )
-            if n_proc > 1:
-                universe = self._cg_universe_to_disk_parallel(
-                    frame_list,
-                    output_cg_topology,
-                    output_cg_trajectory,
-                    n_proc,
-                    timings=timings,
-                )
-            else:
-                universe = self._cg_universe_to_disk(
-                    frame_list,
-                    output_cg_topology,
-                    output_cg_trajectory,
-                    timings=timings,
-                )
+            universe = self._chunks_to_disk(
+                tasks,
+                n_proc,
+                output_cg_topology,
+                output_cg_trajectory,
+                timings,
+            )
             if timings is not None:
                 t_write = time.perf_counter()
             self._write_cg_outputs(output_cg_map)
@@ -1184,48 +1042,24 @@ class CoarseGrain:
                 self.benchmark = finalize_cg_benchmark(timings)
             return universe
 
-        if n_proc > 1:
-            (
-                positions,
-                velocities,
-                dimensions_list,
-                has_velocities,
-            ) = self._parallel_in_memory(
-                frame_list,
-                n_proc,
-                timings,
-                keep_dimensions=output_cg_trajectory is not None,
-            )
-        else:
-            positions = []
-            velocities = []
-            dimensions_list = []
-            has_velocities = None
+        mapped = self._chunks_to_memory(
+            tasks,
+            n_proc,
+            timings,
+            keep_dimensions=output_cg_trajectory is not None,
+        )
+        if mapped is None:
+            if timings is not None:
+                t_write = time.perf_counter()
+            self._write_cg_outputs(output_cg_map)
+            if timings is not None:
+                timings[BENCH_T_WRITE_OUTPUTS] += time.perf_counter() - t_write
+                self.benchmark = finalize_cg_benchmark(timings)
+            return self.empty_cg_universe(n_frames=0)
 
-            for frame in frame_list:
-                if timings is not None:
-                    t_process = time.perf_counter()
-                trajectory[frame]
-                positions.append(self.map_positions(ag.positions))
-                if output_cg_trajectory is not None:
-                    dims = trajectory.ts.dimensions
-                    dimensions_list.append(
-                        None
-                        if dims is None
-                        else np.asarray(dims, dtype=np.float32)
-                    )
-                if has_velocities is None:
-                    has_velocities = trajectory.ts.has_velocities
-                if has_velocities:
-                    velocities.append(self.map_velocities(ag.velocities))
-                if timings is not None:
-                    timings[BENCH_T_FRAME_PROCESSING] += (
-                        time.perf_counter() - t_process
-                    )
-
+        positions, velocities, dimensions_list, has_velocities = mapped
         if timings is not None:
             t_assemble = time.perf_counter()
-
         n_frames = len(positions)
         u = self.empty_cg_universe(n_frames=n_frames)
         pos_array = np.asarray(positions, dtype=np.float32)
@@ -1235,13 +1069,11 @@ class CoarseGrain:
                 ts.velocities = np.asarray(
                     velocities[frame_idx], dtype=np.float32
                 )
-
         if timings is not None:
             timings[BENCH_T_ASSEMBLE_UNIVERSE] += (
                 time.perf_counter() - t_assemble
             )
             t_write = time.perf_counter()
-
         if output_cg_topology is not None:
             self._warn_topology_format(output_cg_topology)
             self.write_topology(u, output_cg_topology)
@@ -1249,7 +1081,6 @@ class CoarseGrain:
             self.write_trajectory(
                 u, output_cg_trajectory, dimensions=dimensions_list
             )
-
         self._write_cg_outputs(output_cg_map)
         if timings is not None:
             timings[BENCH_T_WRITE_OUTPUTS] += time.perf_counter() - t_write

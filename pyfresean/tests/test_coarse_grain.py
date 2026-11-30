@@ -458,9 +458,10 @@ def _write_aa_trajectory(universe, tmp_path):
     return topology, trajectory
 
 
-def test_resolve_cg_workers_and_slices():
+def test_resolve_cg_workers_and_frame_selection():
     from pyfresean.coarsegrain.parallel import (
-        iter_frame_slices,
+        frame_mapping_chunk,
+        iter_selected_frames,
         resolve_cg_workers,
     )
 
@@ -472,15 +473,24 @@ def test_resolve_cg_workers_and_slices():
     with pytest.raises(ValueError, match="n_workers"):
         resolve_cg_workers(-2)
 
-    frames = list(range(20))
-    in_memory = iter_frame_slices(frames, 2, in_memory=True)
-    on_disk = iter_frame_slices(frames, 2, in_memory=False)
-    assert len(in_memory) == 2
-    assert len(on_disk) == 10
-    assert [frame for chunk in in_memory for frame in chunk] == frames
-    assert [frame for chunk in on_disk for frame in chunk] == frames
-    for chunk in on_disk:
-        assert chunk == sorted(chunk)
+    class _Stream:
+        def __iter__(self):
+            for i in range(6):
+                yield i
+
+        def __len__(self):
+            raise AssertionError("trajectory length was requested")
+
+    assert list(iter_selected_frames(_Stream(), None, None, None)) == list(
+        range(6)
+    )
+    assert list(iter_selected_frames(_Stream(), 1, 5, 2)) == [1, 3]
+    with pytest.raises(ValueError, match="start"):
+        list(iter_selected_frames(_Stream(), -1, None, None))
+    assert frame_mapping_chunk(None) == 512
+    assert frame_mapping_chunk({"frame_mapping": {"chunk": 32}}) == 32
+    with pytest.raises(ValueError, match="chunk"):
+        frame_mapping_chunk({"frame_mapping": {"chunk": 0}})
 
 
 def _frame_mapping(n_workers):
@@ -525,6 +535,33 @@ def test_parallel_in_memory_matches_serial():
     )
     _assert_same_trajectory(serial, parallel_all)
     _assert_same_trajectory(serial_sel, parallel)
+
+
+def test_chunked_workers_match_serial_without_length():
+    universe = _make_protein_universe(n_frames=5)
+    _, serial = CoarseGrain.cg_universe(universe, stop=3)
+    _, parallel = CoarseGrain.cg_universe(
+        universe,
+        stop=3,
+        parallel={"frame_mapping": {"n_workers": 2, "chunk": 2}},
+    )
+    assert len(serial.trajectory) == 3
+    _assert_same_trajectory(serial, parallel)
+
+
+@pytest.mark.parametrize("n_workers", [1, 2, 4])
+@pytest.mark.parametrize("chunk", [16, 64, 512])
+def test_worker_chunk_grid_matches_serial(n_workers, chunk):
+    universe = _make_protein_universe(n_frames=65)
+    _, serial = CoarseGrain.cg_universe(universe)
+    _, mapped = CoarseGrain.cg_universe(
+        universe,
+        parallel={
+            "frame_mapping": {"n_workers": n_workers, "chunk": chunk}
+        },
+    )
+    assert len(mapped.trajectory) == 65
+    _assert_same_trajectory(serial, mapped)
 
 
 def test_parallel_memory_transform_matches_serial():
@@ -573,19 +610,16 @@ def test_parallel_file_replays_align(tmp_path):
             place_com_in_box=False,
         )
     )
-    cg = CoarseGrain.from_atomgroup(loaded.atoms)
-    plan, _paths, specs = cg._parallel_read_plan()
-    assert plan == "file"
-    assert specs[0]["kind"] == "align"
     _, serial = CoarseGrain.cg_universe(loaded)
     _, parallel = CoarseGrain.cg_universe(loaded, parallel=_frame_mapping(2))
     _assert_same_trajectory(serial, parallel)
     original = reference.copy()
     original[:, 0] -= 5.0
     parallel.trajectory[0]
+    mapped = CoarseGrain.from_atomgroup(loaded.atoms).map_positions(original)
     assert not np.allclose(
         parallel.atoms.positions,
-        cg.map_positions(original),
+        mapped,
         atol=1e-3,
     )
 
@@ -598,16 +632,12 @@ def test_unwrap_without_file_bonds_reads_in_parent(tmp_path):
     loaded = mda.Universe(str(topology), str(trajectory))
     loaded.add_bonds([(0, 1)])
     loaded.trajectory.add_transformations(Unwrap(loaded.atoms))
-    plan, _paths, _specs = CoarseGrain.from_atomgroup(
-        loaded.atoms
-    )._parallel_read_plan()
-    assert plan == "memory"
     _, serial = CoarseGrain.cg_universe(loaded)
     _, parallel = CoarseGrain.cg_universe(loaded, parallel=_frame_mapping(2))
     _assert_same_trajectory(serial, parallel)
 
 
-def test_unknown_file_transform_rejects_workers(tmp_path):
+def test_unknown_file_transform_runs_in_parent(tmp_path):
     from MDAnalysis.transformations.base import TransformationBase
 
     class Boom(TransformationBase):
@@ -623,9 +653,9 @@ def test_unknown_file_transform_rejects_workers(tmp_path):
     loaded = mda.Universe(str(topology), str(trajectory))
     loaded.trajectory.add_transformations(Boom(loaded.atoms))
     _, serial = CoarseGrain.cg_universe(loaded)
+    _, parallel = CoarseGrain.cg_universe(loaded, parallel=_frame_mapping(2))
     assert len(serial.trajectory) == 3
-    with pytest.raises(ValueError, match="n_workers=1"):
-        CoarseGrain.cg_universe(loaded, parallel=_frame_mapping(2))
+    _assert_same_trajectory(serial, parallel)
 
 
 def test_parallel_disk_matches_serial(tmp_path):
