@@ -1,13 +1,15 @@
-"""Bridge to PoGroPro, the general point-group basis library.
+"""Bridge to the point-group backend.
 
-PoGroPro (``HeydenLabASU-collab/PoGroSym``; Python package ``pogrosym``
-in its ``05-PoGroSym/`` directory until the rename) assembles the
-symmetry-adapted basis ``S`` of a FRESEAN matrix for any finite
-three-dimensional point group from stored per-group tables: irrep
-matrices ``B_Γ(g)``, slices ``S_OΓ`` per orbit type and irrep, bead
-orbits and stabilizers, and the frame rotation ``K`` from the group's
-standard setting onto the user's reference structure. pyFRESEAN does
-not reimplement any of that; it consumes PoGroPro's ``AssembledBasis``:
+The external package (``HeydenLabASU-collab/PoGroSym``; import name
+``pogrosym`` or ``pogropro``, living in ``05-PoGroSym/`` until that
+repository is renamed) assembles the symmetry-adapted basis ``S`` of a
+FRESEAN matrix for any finite three-dimensional point group from its
+point-group library, the stored per-group tables: irrep matrices
+``B_Γ(g)``, slices ``S_OΓ`` per orbit type and irrep, bead orbits
+and stabilizers, and the frame rotation
+``K`` from the group's standard setting onto the user's reference
+structure. pyFRESEAN does not reimplement any of that; it consumes the
+backend's ``AssembledBasis``:
 
 * ``S`` — ``(3N, 3N)`` real orthogonal, rows in bead order
   (``3 * bead + component``), columns irrep-outer;
@@ -19,18 +21,20 @@ not reimplement any of that; it consumes PoGroPro's ``AssembledBasis``:
   the two column sets are ``√2 Re S_q`` and ``√2 Im S_q``.
 
 :func:`from_assembled` turns that into a :class:`SymmetryBasis`;
-:func:`build_basis` runs the whole PoGroPro route (library → frame fit →
+:func:`build_basis` runs the whole backend route (tables → frame fit →
 bead permutations → assembly) on a FRESEAN selection; and
-:func:`basis_from_pogropro` accepts an ``AssembledBasis``, a mapping or
-object with per-column labels, or an ``.npz`` written by
+:func:`load_basis` accepts an ``AssembledBasis``, a mapping or object
+with per-column labels, or an ``.npz`` written by
 :meth:`SymmetryBasis.to_npz`, so a basis built on a cluster can be
-loaded without importing PoGroPro at analysis time.
+loaded without importing the backend at analysis time.
 
-Finding the package: :func:`import_pogropro` imports ``pogropro`` or
-``pogrosym``; if neither is installed it also tries the directory named
-by the ``POGROPRO_PATH`` environment variable (or the ``path`` argument)
+Finding the package: :func:`import_pointgroup_backend` imports
+``pogropro`` or ``pogrosym``; if neither is installed it also tries the
+clone named by ``SYMMETRY_LIBRARY_PATH`` (or the ``path`` argument)
 and its ``05-PoGroSym/`` subdirectory, since the repository is not yet
-pip-installable.
+pip-installable. That variable is the backend clone, not the table
+directory; the point-group library itself is ``library_dir``
+(typically ``<clone>/05-PoGroSym/library``).
 """
 
 from __future__ import annotations
@@ -49,28 +53,28 @@ if TYPE_CHECKING:
     from MDAnalysis.core.groups import AtomGroup
 
 __all__ = [
-    "POGROPRO_MODULES",
-    "basis_from_pogropro",
+    "POINTGROUP_MODULES",
     "build_basis",
     "from_assembled",
-    "import_pogropro",
+    "import_pointgroup_backend",
+    "load_basis",
 ]
 
-POGROPRO_MODULES = ("pogropro", "pogrosym")
-POGROPRO_PATH_ENV = "POGROPRO_PATH"
+POINTGROUP_MODULES = ("pogropro", "pogrosym")
+SYMMETRY_LIBRARY_PATH_ENV = "SYMMETRY_LIBRARY_PATH"
 
 _INSTALL_HINT = (
-    "PoGroPro is not importable. Clone "
+    "The point-group backend is not importable. Clone "
     "https://github.com/HeydenLabASU-collab/PoGroSym and either install "
-    "it, set POGROPRO_PATH=<clone> (the 05-PoGroSym directory is found "
-    "automatically), or pass path=<clone> to import_pogropro(). "
-    "Alternatively build the basis elsewhere and load it with "
-    "basis_from_pogropro('<file>.npz')."
+    "it, set SYMMETRY_LIBRARY_PATH=<clone> (the 05-PoGroSym directory is "
+    "found automatically), or pass path=<clone> to "
+    "import_pointgroup_backend(). Alternatively build the basis elsewhere "
+    "and load it with load_basis('<file>.npz')."
 )
 
 
 def _candidate_dirs(path: Optional[str]) -> list[str]:
-    roots = [path, os.environ.get(POGROPRO_PATH_ENV)]
+    roots = [path, os.environ.get(SYMMETRY_LIBRARY_PATH_ENV)]
     out: list[str] = []
     for root in roots:
         if not root:
@@ -83,16 +87,18 @@ def _candidate_dirs(path: Optional[str]) -> list[str]:
     return out
 
 
-def import_pogropro(path: Optional[str] = None) -> ModuleType:
-    """Import PoGroPro under whichever package name is available.
+def import_pointgroup_backend(path: Optional[str] = None) -> ModuleType:
+    """Import the point-group backend under either package name.
 
     Tries ``pogropro`` then ``pogrosym`` on ``sys.path``; then, with
-    ``path`` or ``$POGROPRO_PATH`` pointing at a clone, the same names
-    with the clone (and its ``05-PoGroSym/``) added to ``sys.path``.
+    ``path`` or ``$SYMMETRY_LIBRARY_PATH`` pointing at a clone of the
+    point-group backend, the same names with the clone (and its
+    ``05-PoGroSym/``) added to ``sys.path``. That path is the clone,
+    not the point-group library of stored tables (``library_dir``).
     Raises :class:`ImportError` with an installation hint otherwise.
     """
     last: Optional[Exception] = None
-    for name in POGROPRO_MODULES:
+    for name in POINTGROUP_MODULES:
         try:
             return importlib.import_module(name)
         except ImportError as exc:
@@ -100,7 +106,7 @@ def import_pogropro(path: Optional[str] = None) -> ModuleType:
     for directory in _candidate_dirs(path):
         if directory not in sys.path:
             sys.path.insert(0, directory)
-        for name in POGROPRO_MODULES:
+        for name in POINTGROUP_MODULES:
             try:
                 return importlib.import_module(name)
             except ImportError as exc:  # pragma: no cover - env dependent
@@ -124,7 +130,7 @@ def _is_assembled(obj: Any) -> bool:
 def from_assembled(
     asm: Any, *, group: Optional[str] = None, validate: bool = True
 ) -> SymmetryBasis:
-    """Convert a PoGroPro ``AssembledBasis`` into a :class:`SymmetryBasis`.
+    """Convert a backend ``AssembledBasis`` into a :class:`SymmetryBasis`.
 
     Each block ``b`` becomes one :class:`IrrepBlock` with ``d_Γ`` partner
     arrays of ``m_Γ`` columns taken consecutively from ``slices[b]``;
@@ -142,7 +148,7 @@ def from_assembled(
         m = int(asm.mult[label])
         if cols.size != d * m:
             raise ValueError(
-                f"PoGroPro block {label!r}: slice has {cols.size} columns "
+                f"point-group block {label!r}: slice has {cols.size} columns "
                 f"but d * m = {d} * {m}"
             )
         partners = tuple(cols[mu * m : (mu + 1) * m] for mu in range(d))
@@ -150,14 +156,14 @@ def from_assembled(
         if kind == "complex":
             if d != 2:
                 raise ValueError(
-                    f"PoGroPro block {label!r} is complex but has d = {d}"
+                    f"point-group block {label!r} is complex but has d = {d}"
                 )
             blocks.append(IrrepBlock(label, partners, complex_pair=True))
         elif kind == "real":
             blocks.append(IrrepBlock(label, partners))
         else:
-            raise ValueError(f"unknown PoGroPro block kind {kind!r}")
-    meta: dict[str, Any] = {"source": "pogropro.AssembledBasis"}
+            raise ValueError(f"unknown point-group block kind {kind!r}")
+    meta: dict[str, Any] = {"source": "pointgroup.AssembledBasis"}
     for key in ("K", "perms", "orbits"):
         value = getattr(asm, key, None)
         if value is not None:
@@ -170,18 +176,18 @@ def from_assembled(
     return basis
 
 
-def basis_from_pogropro(
+def load_basis(
     source: Union[str, Mapping[str, Any], Any],
     *,
     group: Optional[str] = None,
 ) -> SymmetryBasis:
-    """Turn PoGroPro output into a :class:`SymmetryBasis`.
+    """Turn point-group backend output into a :class:`SymmetryBasis`.
 
     Parameters
     ----------
     source : str, AssembledBasis, mapping, or object
         A path to an ``.npz`` in the :meth:`SymmetryBasis.to_npz`
-        layout; a PoGroPro ``AssembledBasis`` (see :func:`from_assembled`);
+        layout; a backend ``AssembledBasis`` (see :func:`from_assembled`);
         or a mapping / object exposing ``S``, ``column_irrep``,
         ``column_degenerate`` (optionally ``column_multiple``,
         ``complex_pair_labels``, ``group``).
@@ -210,7 +216,7 @@ def basis_from_pogropro(
     deg = _get(source, "column_degenerate")
     if S is None or irrep is None or deg is None:
         raise TypeError(
-            "basis_from_pogropro needs an AssembledBasis, a .npz path, or "
+            "load_basis needs an AssembledBasis, a .npz path, or "
             "S, column_irrep and column_degenerate (as keys or attributes)"
         )
     pairs = _get(source, "complex_pair_labels", ())
@@ -240,17 +246,17 @@ def build_basis(
     match_tol: float = 0.0,
     fit_samples: int = 4000,
     fit_seed: int = 0,
-    pogropro_path: Optional[str] = None,
+    library_path: Optional[str] = None,
     log=None,
 ) -> SymmetryBasis:
-    """Build a symmetry-adapted basis with PoGroPro for a FRESEAN selection.
+    """Build a symmetry-adapted basis from the point-group backend.
 
-    Runs PoGroPro's library route: load (or build and cache) the group
-    library, fit the frame rotation ``K`` from the group's standard
-    setting onto the reference structure, find the bead permutation of
-    every group element by nearest-neighbour matching, and assemble
-    ``S`` from the stored slices. Requires PoGroPro to be importable
-    (see :func:`import_pogropro`).
+    Runs the backend route: load (or build and cache) the group tables,
+    fit the frame rotation ``K`` from the group's standard setting onto
+    the reference structure, find the bead permutation of every group
+    element by nearest-neighbour matching, and assemble ``S`` from the
+    stored slices. Requires the point-group backend to be importable
+    (see :func:`import_pointgroup_backend`).
 
     Parameters
     ----------
@@ -258,43 +264,45 @@ def build_basis(
         The selection passed to :class:`FRESEAN`. Its atom order is the
         bead order of ``S``.
     group : str
-        Point-group name in PoGroPro's spelling (``"C3"``, ``"D3"``,
+        Point-group name in the backend's spelling (``"C3"``, ``"D3"``,
         ``"T"``, ``"O"``, ``"I"``, ``"Ih"``, ``"C4v"``, …).
     reference_positions : ndarray (N, 3), optional
         Positions in the frame the correlation matrix is computed in
         (the aligned frame); defaults to ``atomgroup.positions``. They
         are centred on the mass-weighted centroid before the fit.
     library_dir : str, optional
-        Directory of PoGroPro's stored ``<group>.npz`` tables. When
-        omitted the library is built in memory (seconds for small
-        groups).
+        Directory of the point-group library: the stored ``<group>.npz``
+        tables. When omitted the tables are built in memory (seconds
+        for small groups).
     frame : ndarray (3, 3), optional
         ``K`` if already known (e.g. ``np.eye(3)`` when the reference is
         in the group's standard setting); otherwise fitted.
     perms : sequence of int sequences, optional
-        ``(|G|, N)`` bead permutations in the library's element order,
+        ``(|G|, N)`` bead permutations in the backend's element order,
         when the correspondence is known; skips the nearest-neighbour
         matching.
     match_tol : float
         Bead-matching tolerance in the units of ``reference_positions``
         (``0`` → 25 % of the shortest bead-bead distance).
     fit_samples, fit_seed : int
-        Random-rotation search size and seed of PoGroPro's frame fit.
-    pogropro_path : str, optional
-        Clone directory, if PoGroPro is not installed and
-        ``$POGROPRO_PATH`` is unset.
+        Random-rotation search size and seed of the backend's frame fit.
+    library_path : str, optional
+        Clone of the point-group backend, if it is not installed and
+        ``$SYMMETRY_LIBRARY_PATH`` is unset. Not the table directory;
+        that is ``library_dir``.
     log : callable, optional
-        PoGroPro's progress printer; silent by default.
+        The backend's progress printer; silent by default.
 
     Returns
     -------
     SymmetryBasis
         With ``meta["K"]``, ``meta["perms"]``, ``meta["orbits"]`` and
-        ``meta["library"]``.
+        ``meta["library"]`` (which point-group library was used: group,
+        order, block names, and ``library_dir``).
     """
-    pogro = import_pogropro(pogropro_path)
-    libgen = importlib.import_module(f"{pogro.__name__}.libgen")
-    adapt = importlib.import_module(f"{pogro.__name__}.adapt")
+    backend = import_pointgroup_backend(library_path)
+    libgen = importlib.import_module(f"{backend.__name__}.libgen")
+    adapt = importlib.import_module(f"{backend.__name__}.adapt")
     quiet = log if log is not None else (lambda *_args, **_kw: None)
 
     if reference_positions is None:

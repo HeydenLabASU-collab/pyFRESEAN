@@ -62,7 +62,7 @@ print(analysis.results.vdos_total)
 
 See also the minimal notebooks in [`examples/`](examples/).
 
-### Symmetry-adapted modes (PoGroPro)
+### Symmetry-adapted modes
 
 For a homo-oligomer with point-group symmetry, pass a symmetry-adapted
 basis and the eigen step block-diagonalizes the correlation matrix by
@@ -90,21 +90,24 @@ res.symmetry_epsilon[0]   # ε(ω=0)
 ```
 
 `cyclic_basis` covers `C_n`. Every other point group (`D_n`, `T`, `O`,
-`I`, …) comes from [PoGroPro](https://github.com/HeydenLabASU-collab/PoGroSym):
+`I`, …) comes from the point-group backend. That backend is currently
+[PoGroSym](https://github.com/HeydenLabASU-collab/PoGroSym):
 
 ```python
-from pyfresean.symmetry import build_basis, basis_from_pogropro
+from pyfresean.symmetry import build_basis, load_basis
 
-# live: library -> frame fit -> bead permutations -> S  (needs PoGroPro
-# importable, or POGROPRO_PATH=<clone>)
-basis = build_basis(sel, "D3", library_dir="<clone>/05-PoGroSym/library")
+# live: point-group library -> frame fit -> bead permutations -> S
+# (needs the backend importable, or SYMMETRY_LIBRARY_PATH=<clone>)
+basis = build_basis(
+    sel, "D3", library_dir="<clone>/05-PoGroSym/library"  # stored tables
+)
 
-# or load a basis built elsewhere (PoGroPro AssembledBasis, or an .npz
+# or load a basis built elsewhere (an AssembledBasis, or an .npz
 # written by SymmetryBasis.to_npz)
-basis = basis_from_pogropro("basis_D3.npz")
+basis = load_basis("basis_D3.npz")
 ```
 
-The exchange format is documented in `pyfresean.symmetry.pogropro`. For
+The exchange format is documented in `pyfresean.symmetry.pointgroup`. For
 metadynamics on an `E` pair use `irrep_cv_lines` to form the
 rotation-invariant `|z| = sqrt(a² + b²)` and pass its lines to
 `write_plumed_metad_input(..., args=..., extra_lines=...)`.

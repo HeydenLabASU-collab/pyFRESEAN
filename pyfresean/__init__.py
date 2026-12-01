@@ -14,8 +14,8 @@ from pyfresean.coarsegrain import (
 )
 from pyfresean.symmetry import (
     SymmetryBasis,
-    basis_from_pogropro,
     cyclic_basis,
+    load_basis,
     symmetry_adapted_modes,
 )
 from pyfresean.transformations import Align, RemoveRigidVelocity, Unwrap
@@ -29,7 +29,7 @@ __all__ = [
     "CoarseGrainMap",
     "SUPPORTED_CG_METHODS",
     "SymmetryBasis",
-    "basis_from_pogropro",
+    "load_basis",
     "cyclic_basis",
     "symmetry_adapted_modes",
     "__version__",

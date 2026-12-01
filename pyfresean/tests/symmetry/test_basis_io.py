@@ -4,11 +4,11 @@ import pytest
 from pyfresean.symmetry import (
     IrrepBlock,
     SymmetryBasis,
-    basis_from_pogropro,
+    load_basis,
     cyclic_basis,
     symmetry_adapted_modes,
 )
-from pyfresean.symmetry.pogropro import import_pogropro
+from pyfresean.symmetry.pointgroup import import_pointgroup_backend
 from pyfresean.tests.symmetry.toys import cyclic_assembly, group_averaged_matrix
 
 AXIS = np.array([0.0, 0.0, 1.0])
@@ -44,11 +44,11 @@ def test_npz_round_trip(tmp_path):
     _same_modes(basis, loaded)
 
 
-def test_basis_from_pogropro_path_mapping_and_object(tmp_path):
+def test_load_basis_path_mapping_and_object(tmp_path):
     basis = _c3_basis()
-    path = tmp_path / "pogro.npz"
+    path = tmp_path / "basis.npz"
     basis.to_npz(str(path))
-    from_path = basis_from_pogropro(str(path))
+    from_path = load_basis(str(path))
     _same_modes(basis, from_path)
 
     n = basis.n_dof
@@ -65,7 +65,7 @@ def test_basis_from_pogropro_path_mapping_and_object(tmp_path):
         "complex_pair_labels": ["E"],
         "group": "C3",
     }
-    from_map = basis_from_pogropro(payload)
+    from_map = load_basis(payload)
     _same_modes(basis, from_map)
 
     class Obj:
@@ -74,14 +74,14 @@ def test_basis_from_pogropro_path_mapping_and_object(tmp_path):
     obj = Obj()
     for key, value in payload.items():
         setattr(obj, key, value)
-    from_obj = basis_from_pogropro(obj, group="C3-renamed")
+    from_obj = load_basis(obj, group="C3-renamed")
     assert from_obj.group == "C3-renamed"
     _same_modes(basis, from_obj)
 
 
-def test_basis_from_pogropro_rejects_incomplete():
+def test_load_basis_rejects_incomplete():
     with pytest.raises(TypeError):
-        basis_from_pogropro({"S": np.eye(3)})
+        load_basis({"S": np.eye(3)})
 
 
 def test_column_multiple_aligns_partners():
@@ -150,8 +150,8 @@ def test_summary_mentions_every_irrep():
     assert "C3" in text and " A " in text and " E " in text
 
 
-def test_import_pogropro_message():
+def test_import_pointgroup_backend_message():
     try:
-        import_pogropro()
+        import_pointgroup_backend()
     except ImportError as exc:
         assert "PoGroSym" in str(exc)

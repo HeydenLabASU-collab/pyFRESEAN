@@ -156,3 +156,8 @@ bench/hewl/aa_reference/*
 !bench/hewl/aa_reference/README.md
 bench/hewl/results/*
 !bench/hewl/results/README.md
+bench/hewl_cg/results/*
+!bench/hewl_cg/results/README.md
+
+presentation/
+

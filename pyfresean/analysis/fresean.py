@@ -122,8 +122,8 @@ class FRESEAN(AnalysisBase):
         :mod:`pyfresean.symmetry.adapt`. Trajectory reading, the velocity
         FFT, the correlation matrix and the VDOS are unchanged. Build the
         basis with :func:`pyfresean.symmetry.cyclic_basis` (``C_n``) or
-        load one from PoGroPro with
-        :func:`pyfresean.symmetry.basis_from_pogropro` (any point group).
+        load one from the point-group backend with
+        :func:`pyfresean.symmetry.load_basis` (any point group).
         The basis must be built in the same frame as the correlation
         matrix (the aligned reference frame).
     Spectral outputs are configured per :meth:`run` (not at construction).
@@ -378,9 +378,12 @@ class FRESEAN(AnalysisBase):
             raise TypeError(
                 "symmetry must be a pyfresean.symmetry.SymmetryBasis "
                 f"(got {type(symmetry).__name__}); build one with "
-                "cyclic_basis(...) or basis_from_pogropro(...)"
+                "cyclic_basis(...) or load_basis(...)"
             )
-        if symmetry is not None and symmetry.n_dof != 3 * self.atomgroup.n_atoms:
+        if (
+            symmetry is not None
+            and symmetry.n_dof != 3 * self.atomgroup.n_atoms
+        ):
             raise ValueError(
                 f"symmetry basis acts on {symmetry.n_dof} DOFs but the "
                 f"selection has {3 * self.atomgroup.n_atoms}"

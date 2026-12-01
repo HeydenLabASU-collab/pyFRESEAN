@@ -12,7 +12,7 @@ where ``T_n`` is the unitary discrete Fourier matrix over the copy index,
 the ``3m`` DOFs of copy ``p`` by ``R_p``. The rotation attaches to the
 **row** (the copy that the operation carried the reference unit to); this
 is the construction of the C₃ pipeline and the ``F ⊗ I₃`` free-orbit case
-of the PoGroPro F-library.
+of the point-group backend.
 
 The sector ``q = 0`` is the totally symmetric irrep ``A`` (real); for even
 ``n`` the sector ``q = n/2`` is the alternating irrep ``B`` (real); every
@@ -21,7 +21,7 @@ real form is the two-dimensional irrep ``E_q``. Only the ``+q`` member is
 listed in the :class:`SymmetryBasis`; see :mod:`pyfresean.symmetry.basis`.
 
 General point groups (``D_n``, ``T``, ``O``, ``I``, …) are **not** built
-here: use PoGroPro (:mod:`pyfresean.symmetry.pogropro`).
+here: use the point-group backend (:mod:`pyfresean.symmetry.pointgroup`).
 
 Symbols: ``n`` group order (number of copies), ``m`` particles per copy,
 ``p`` copy index, ``u`` particle index within a copy, ``q`` Fourier

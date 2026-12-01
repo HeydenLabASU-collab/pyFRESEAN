@@ -3,8 +3,9 @@
 * :mod:`pyfresean.symmetry.basis` — :class:`SymmetryBasis`, the contract.
 * :mod:`pyfresean.symmetry.adapt` — block diagonalization and ``ε(ω)``.
 * :mod:`pyfresean.symmetry.cyclic` — built-in ``C_n`` basis constructor.
-* :mod:`pyfresean.symmetry.pogropro` — bridge to PoGroPro for all groups
-  (``build_basis`` runs it live, ``basis_from_pogropro`` loads its output).
+* :mod:`pyfresean.symmetry.pointgroup` — bridge to the point-group
+  backend for every group (``build_basis`` runs it live, ``load_basis``
+  loads its output).
 """
 
 from pyfresean.symmetry.adapt import (
@@ -22,11 +23,11 @@ from pyfresean.symmetry.cyclic import (
     cyclic_geometry_residual,
     rotation_matrix,
 )
-from pyfresean.symmetry.pogropro import (
-    basis_from_pogropro,
+from pyfresean.symmetry.pointgroup import (
     build_basis,
     from_assembled,
-    import_pogropro,
+    import_pointgroup_backend,
+    load_basis,
 )
 
 __all__ = [
@@ -34,7 +35,6 @@ __all__ = [
     "SymmetryBasis",
     "SymmetryModes",
     "SymmetryGeometryWarning",
-    "basis_from_pogropro",
     "build_basis",
     "copy_layout",
     "cyclic_axis",
@@ -42,7 +42,8 @@ __all__ = [
     "cyclic_geometry_residual",
     "from_assembled",
     "group_average",
-    "import_pogropro",
+    "import_pointgroup_backend",
+    "load_basis",
     "rotation_matrix",
     "symmetry_adapted_modes",
     "symmetry_epsilon",

@@ -19,8 +19,7 @@ The rules for this file:
 ## [Unreleased]
 
 ### Added
-- Symmetry-adapted mode analysis (``pyfresean.symmetry``), the
-  pyFRESEAN side of the PoGroPro integration. ``FRESEAN(...,
+- Symmetry-adapted mode analysis (``pyfresean.symmetry``). ``FRESEAN(...,
   symmetry=basis)`` diagonalizes the group-averaged correlation
   matrix ``A[C(w)]`` block by block in the irreps of a point group
   and labels every mode with its irrep (``results.mode_irreps``),
@@ -31,11 +30,13 @@ The rules for this file:
   unchanged. ``SymmetryBasis`` + ``IrrepBlock`` are the contract
   (unitary ``S`` plus per-irrep column bookkeeping, with ``.npz``
   exchange); ``cyclic_basis`` builds ``S = R (T_n x I)`` for ``C_n``
-  with the rotation attached to the copy; ``build_basis`` runs
-  PoGroPro's library route live for any point group (``POGROPRO_PATH``
-  locates an uninstalled clone) and ``basis_from_pogropro`` /
-  ``from_assembled`` load PoGroPro's ``AssembledBasis`` or an ``.npz``,
-  including realified complex pairs; ``symmetry_adapted_modes``
+  with the rotation attached to the copy; ``build_basis`` runs the
+  point-group backend live for any point group
+  (``SYMMETRY_LIBRARY_PATH`` is an uninstalled clone;
+  ``library_dir`` is its stored point-group tables) and
+  ``load_basis`` / ``from_assembled`` load an ``AssembledBasis`` or an
+  ``.npz``, including realified complex pairs;
+  ``symmetry_adapted_modes``
   / ``symmetry_epsilon`` / ``group_average`` work on a stored
   ``corr_matrix``. ``irrep_cv_lines`` and
   ``write_plumed_irrep_projection_input`` emit the rotation-invariant

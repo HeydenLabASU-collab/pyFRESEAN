@@ -1,4 +1,4 @@
-"""The symmetry-adapted basis: the contract between pyFRESEAN and PoGroPro.
+"""The symmetry-adapted basis: the contract for symmetry-adapted FRESEAN.
 
 A :class:`SymmetryBasis` is a unitary change of basis ``S`` on the ``3N``
 mass-weighted velocity degrees of freedom (DOFs) of a FRESEAN selection,
@@ -8,9 +8,9 @@ degenerate irrep, to which of its ``d_Γ`` degenerate partners.
 
 Nothing in this module knows how ``S`` was built. The cyclic groups are
 built in :mod:`pyfresean.symmetry.cyclic`; every other point group comes
-from PoGroPro through :mod:`pyfresean.symmetry.pogropro`. Everything that
-consumes a basis (block diagonalization, ε, PLUMED output) depends only on
-the two classes defined here.
+from the point-group backend through :mod:`pyfresean.symmetry.pointgroup`.
+Everything that consumes a basis (block diagonalization, ε, PLUMED
+output) depends only on the two classes defined here.
 
 Notation
 --------
@@ -67,7 +67,7 @@ class IrrepBlock:
           ``S``; the ``-q`` sector is implicit (its conjugate);
         * two partner arrays — the *realified* pair of a real ``S``:
           ``partners[0]`` holds ``√2 Re S_q`` and ``partners[1]`` holds
-          ``√2 Im S_q`` (PoGroPro's layout), from which ``S_q`` is
+          ``√2 Im S_q`` (the point-group backend's layout), from which ``S_q`` is
           rebuilt as ``(S[:, p0] + i S[:, p1]) / √2``.
 
         Either way the two real modes ``Re u`` and ``Im u`` of each
@@ -156,7 +156,7 @@ class SymmetryBasis:
     group : str
         Point-group label (``"C3"``, ``"D3"``, ``"I"``, …) for reports.
     meta : mapping
-        Free-form provenance (axis, copy ordering, PoGroPro version).
+        Free-form provenance (axis, copy ordering, backend version).
         Stored but never interpreted here.
     """
 
@@ -300,7 +300,7 @@ class SymmetryBasis:
 
     @classmethod
     def from_npz(cls, path: str) -> "SymmetryBasis":
-        """Read a basis written by :meth:`to_npz` (or by PoGroPro)."""
+        """Read a basis written by :meth:`to_npz` (or by the point-group backend)."""
         with np.load(path, allow_pickle=False) as data:
             S = np.asarray(data["S"])
             group = str(data["group"]) if "group" in data else ""

@@ -1,7 +1,8 @@
-"""Cross-checks against a live PoGroPro (``pogrosym``) installation.
+"""Cross-checks against a live point-group backend (``pogrosym``).
 
-Skipped when PoGroPro is not importable. Point ``POGROPRO_PATH`` at a
-clone of ``HeydenLabASU-collab/PoGroSym`` to run them.
+Skipped when the backend is not importable. Point
+``SYMMETRY_LIBRARY_PATH`` at a clone of
+``HeydenLabASU-collab/PoGroSym`` to run them.
 """
 
 import numpy as np
@@ -9,22 +10,27 @@ import pytest
 
 from pyfresean.symmetry import (
     SymmetryBasis,
-    basis_from_pogropro,
+    load_basis,
     build_basis,
     cyclic_basis,
     group_average,
     symmetry_adapted_modes,
     symmetry_epsilon,
 )
-from pyfresean.symmetry.pogropro import from_assembled, import_pogropro
+from pyfresean.symmetry.pointgroup import (
+    from_assembled,
+    import_pointgroup_backend,
+)
 from pyfresean.tests.symmetry.toys import cyclic_assembly, group_averaged_matrix
 
 try:
-    pogro = import_pogropro()
+    backend = import_pointgroup_backend()
 except ImportError:
-    pytest.skip("PoGroPro not importable", allow_module_level=True)
+    pytest.skip(
+        "point-group backend is not importable", allow_module_level=True
+    )
 
-AXIS = np.array([0.0, 0.0, 1.0])  # PoGroPro's standard C_n axis is z
+AXIS = np.array([0.0, 0.0, 1.0])  # the backend's standard C_n axis is z
 
 
 def _isotypic_projector(basis: SymmetryBasis, label: str) -> np.ndarray:
@@ -66,8 +72,8 @@ def test_cn_matches_cyclic_basis(n, m):
 
 
 def test_d3_real_two_dimensional_irrep():
-    """A D3 assembly: real E irrep with aligned partners from PoGroPro."""
-    libgen = pogro.libgen
+    """A D3 assembly: real E irrep with aligned partners from the backend."""
+    libgen = backend.libgen
     lib = libgen.load_or_build("D3", None, log=lambda *a, **k: None)
     rng = np.random.default_rng(7)
     x0 = rng.normal(size=(2, 3)) * 5.0
@@ -80,7 +86,7 @@ def test_d3_real_two_dimensional_irrep():
     kinds = {b.label: (b.degeneracy, b.complex_pair) for b in basis.blocks}
     assert kinds["E"] == (2, False)
 
-    # explicit D(g) from PoGroPro's permutations and rotations
+    # explicit D(g) from the backend's permutations and rotations
     def rep(g):
         d = np.zeros((3 * N, 3 * N))
         perm = asm.perms[g]
@@ -109,9 +115,9 @@ def test_assembled_round_trips_through_npz(tmp_path):
     theirs = build_basis(
         u.atoms, "C3", reference_positions=pos, frame=np.eye(3)
     )
-    path = tmp_path / "c3_pogro.npz"
+    path = tmp_path / "c3_basis.npz"
     theirs.to_npz(str(path))
-    loaded = basis_from_pogropro(str(path))
+    loaded = load_basis(str(path))
     assert loaded.block("E").realified
     raw, _ = group_averaged_matrix(3, 2, AXIS, seed=121)
     r1 = symmetry_adapted_modes(raw, theirs)
@@ -131,5 +137,5 @@ def test_build_basis_fits_frame_for_rotated_assembly():
     assert np.allclose(group_average(raw, fitted), avg, atol=1e-6)
 
 
-def test_import_pogropro_returns_module():
-    assert import_pogropro().__name__ in ("pogropro", "pogrosym")
+def test_import_pointgroup_backend_returns_module():
+    assert import_pointgroup_backend().__name__ in ("pogropro", "pogrosym")
