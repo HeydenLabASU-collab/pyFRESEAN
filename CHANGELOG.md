@@ -22,7 +22,7 @@ The rules for this file:
 - ``cg_universe`` and ``build_universe`` take ``parallel`` with one phase,
   ``frame_mapping``. ``n_workers`` is the number of mapping processes
   (default 1). ``chunk`` is how many frames are read and mapped together
-  (default 512). The trajectory is read forward in this process, so its
+  (default 512). The trajectory is read forward in this process, so it is
   streaming compatible. Above 1 worker, each chunk is mapped in a
   process pool, at most that many chunks are in flight, and results stay
   in frame order. Transforms already on the trajectory run during that
@@ -31,6 +31,9 @@ The rules for this file:
   keeps the mapped frames, builds the universe, then writes any
   requested files. This pool is separate from MDAnalysis analysis
   backends and from FRESEAN ``parallel=``. (PR #25)
+- ``bench/hewl_cg/`` times in-memory HEWL coarse-graining (5000 frames)
+  at chunks 64 and 512 for worker counts 1, 2, 4, 8, 16, 32, and 48,
+  plus one ``fresean coarse`` run. (PR #25)
 
 ### Removed
 - Per-frame and reference-frame centering used to rebuild all-atom
