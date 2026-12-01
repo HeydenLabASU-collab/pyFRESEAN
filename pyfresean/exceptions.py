@@ -12,3 +12,7 @@ class MissingBeadMassWarning(pyFRESEANWarning):
 
 class TopologyFormatWarning(pyFRESEANWarning):
     """Topology file format may not preserve bead masses on reload."""
+
+
+class SymmetryGeometryWarning(pyFRESEANWarning):
+    """The reference structure does not match the requested symmetry."""

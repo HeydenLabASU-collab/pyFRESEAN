@@ -22,6 +22,16 @@ The rules for this file:
 - @amruthesht
 
 ### Added
+- Symmetry-adapted ``C_n`` mode analysis (``pyfresean.symmetry``).
+  ``cyclic_basis`` builds the Fourier basis with the rotation attached
+  to each copy, and ``FRESEAN(..., symmetry=basis)`` diagonalizes the
+  group average ``A[C(ω)]`` by irrep. Modes are labelled
+  (``results.mode_irreps``, ``mode_degenerate``, ``mode_multiple``) and
+  ``results.symmetry_epsilon`` is the symmetry deviation ``ε(ω)``.
+  The eigenstep is a Fourier transform of the copy blocks, not a dense
+  ``(3N)³`` diagonalization. (PR #TBD)
+
+### Added
 - CI uploads ``c-ref-plots-*`` workflow artifacts (PNG comparisons from
   ``c_ref`` regression runs with ``--c-ref-plot``). (PR #12)
 

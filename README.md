@@ -62,6 +62,30 @@ print(analysis.results.vdos_total)
 
 See also the minimal notebooks in [`examples/`](examples/).
 
+### Symmetry-adapted modes (`C_n`)
+
+For a cyclic homo-oligomer, build a basis in the frame the trajectory
+was aligned to and pass it to `FRESEAN`. The eigen step diagonalizes the
+group average of the correlation matrix, one irrep block at a time.
+
+```python
+from pyfresean import FRESEAN, cyclic_basis
+
+sel = u.select_atoms("protein")
+copies = [sel.select_atoms(f"segid {s}") for s in ("A", "B", "C")]
+basis = cyclic_basis(sel, copies)  # axis fitted; copy order is the rotation
+print(basis.summary())
+
+analysis = FRESEAN(u, select="protein", n_corr=500, symmetry=basis)
+analysis.run()
+analysis.results.mode_irreps[0]       # "A" or "E" per mode
+analysis.results.symmetry_epsilon[0]  # fraction of C(ω) that breaks C3
+```
+
+Copies must list matching atoms in the same order, and copy `p` must be
+copy `0` rotated by `+2πp/n`. `symmetry_epsilon` near zero means the
+sampled matrix already has the symmetry.
+
 ### Tests
 
 ```bash
