@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=pcna_symmetry_nb
+#SBATCH --partition=public
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=128G
+#SBATCH --time=08:00:00
+#SBATCH --output=slurm_%j.out
+#SBATCH --error=slurm_%j.err
+
+# Execute examples/05_CG-pcna-symmetry-adapted.ipynb in place, with outputs.
+# Activate your own environment with pyfresean, jupyter and (optionally)
+# py3Dmol installed before submitting, e.g.
+#   source activate <env>        # <-- supply your own
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."   # examples/
+
+export PCNA_DATA="${PCNA_DATA:-input_data/MD-PCNA-CG}"
+export PCNA_STOP="${PCNA_STOP:-200000}"     # frames; ~30 GB for 1512 beads, 100 bins
+export PCNA_DT="${PCNA_DT:-0.02}"           # ps between frames in traj-cg.trr
+export PCNA_REMOVE_RIGID="${PCNA_REMOVE_RIGID:-0}"
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}"
+
+jupyter nbconvert --to notebook --execute --inplace \
+  --ExecutePreprocessor.timeout=-1 \
+  05_CG-pcna-symmetry-adapted.ipynb
+echo "done: 05_CG-pcna-symmetry-adapted.ipynb now holds the outputs"

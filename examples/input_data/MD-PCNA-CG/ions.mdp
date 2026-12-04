@@ -1,0 +1,7 @@
+; minimal grompp input for genion
+integrator = steep
+nsteps     = 0
+cutoff-scheme = Verlet
+coulombtype = PME
+rcoulomb   = 1.2
+rvdw       = 1.2

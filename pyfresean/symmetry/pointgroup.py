@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
 import numpy as np
 
 from pyfresean.symmetry.basis import IrrepBlock, SymmetryBasis
+from pyfresean.symmetry.elements import symmetry_elements
 
 if TYPE_CHECKING:
     from MDAnalysis.core.groups import AtomGroup
@@ -168,12 +169,123 @@ def from_assembled(
         value = getattr(asm, key, None)
         if value is not None:
             meta[key] = value
+    rotations = getattr(asm, "Rsys", None)
+    if rotations is not None:
+        meta["elements"] = symmetry_elements(list(rotations))
+    frame = getattr(asm, "K", None)
+    if frame is not None:
+        frame = np.asarray(frame, dtype=np.float64)
+        cos_t = np.clip((np.trace(frame) - 1.0) / 2.0, -1.0, 1.0)
+        meta["frame_rotation_deg"] = float(np.degrees(np.arccos(cos_t)))
     if group is None:
         group = str(getattr(getattr(asm, "pg", None), "name", "") or "")
     basis = SymmetryBasis(S=S, blocks=tuple(blocks), group=group, meta=meta)
     if validate:
         basis.validate()
     return basis
+
+
+def _apply_operation(
+    cols: np.ndarray, perm: np.ndarray, rotation: np.ndarray
+) -> np.ndarray:
+    """``D(g) @ cols`` for ``D(g) = T(g) ⊗ R(g)``: bead ``i`` goes to
+    ``perm[i]`` and its 3-vector is rotated by ``R(g)``."""
+    n = perm.size
+    blocks = cols.reshape(n, 3, -1)
+    out = np.empty_like(blocks)
+    out[perm] = np.einsum("ab,ibk->iak", rotation, blocks)
+    return out.reshape(cols.shape)
+
+
+def _two_dim_block_is_complex_type(
+    S: np.ndarray,
+    cols: np.ndarray,
+    m: int,
+    perms: np.ndarray,
+    rotations: Sequence[np.ndarray],
+    tol: float = 1e-6,
+) -> bool:
+    """Is a 2-D block a realified complex pair or a real-type irrep?
+
+    The block's ``2 × 2`` representation matrices ``B(g)`` are read off
+    ``S_bᴴ D(g) S_b`` (traces of the ``m × m`` partner sub-blocks). A
+    realified complex pair has commuting ``B(g)`` (all plane rotations);
+    a real-type two-dimensional irrep has non-commuting ones.
+    """
+    sb = S[:, cols]
+    mats = []
+    for perm, rot in zip(perms, rotations):
+        t = sb.T @ _apply_operation(sb, np.asarray(perm, dtype=np.intp), rot)
+        b = (
+            np.array(
+                [
+                    [np.trace(t[:m, :m]), np.trace(t[:m, m:])],
+                    [np.trace(t[m:, :m]), np.trace(t[m:, m:])],
+                ]
+            )
+            / m
+        )
+        mats.append(b)
+    for i, bi in enumerate(mats):
+        for bj in mats[i + 1 :]:
+            if np.max(np.abs(bi @ bj - bj @ bi)) > tol:
+                return False
+    return True
+
+
+def _from_pipeline_npz(path: str) -> SymmetryBasis:
+    """Read the ``basis.npz`` written by the backend's run script."""
+    with np.load(path, allow_pickle=False) as data:
+        S = np.asarray(data["S"], dtype=np.float64)
+        labels = [str(x) for x in np.asarray(data["irreps"]).reshape(-1)]
+        starts = np.asarray(data["starts"], dtype=np.intp).reshape(-1)
+        stops = np.asarray(data["stops"], dtype=np.intp).reshape(-1)
+        mult = np.asarray(data["mult"], dtype=np.intp).reshape(-1)
+        dims = np.asarray(data["dims"], dtype=np.intp).reshape(-1)
+        perms = (
+            np.asarray(data["perms"], dtype=np.intp)
+            if "perms" in data.files
+            else None
+        )
+        rotations = (
+            [np.asarray(r, dtype=np.float64) for r in np.asarray(data["R_sys"])]
+            if "R_sys" in data.files
+            else None
+        )
+        frame = (
+            np.asarray(data["K"], dtype=np.float64)
+            if "K" in data.files
+            else None
+        )
+    blocks: list[IrrepBlock] = []
+    for label, start, stop, m, d in zip(labels, starts, stops, mult, dims):
+        cols = np.arange(start, stop, dtype=np.intp)
+        if cols.size != d * m:
+            raise ValueError(
+                f"block {label!r}: {cols.size} columns but d * m = {d} * {m}"
+            )
+        partners = tuple(cols[mu * m : (mu + 1) * m] for mu in range(d))
+        complex_pair = False
+        if d == 2:
+            if perms is None or rotations is None:
+                raise ValueError(
+                    "basis.npz lacks perms/R_sys; cannot tell whether the "
+                    f"2-D block {label!r} is a realified complex pair"
+                )
+            complex_pair = _two_dim_block_is_complex_type(
+                S, cols, int(m), perms, rotations
+            )
+        blocks.append(IrrepBlock(label, partners, complex_pair=complex_pair))
+    meta: dict[str, Any] = {"source": f"pipeline basis.npz: {path}"}
+    if perms is not None:
+        meta["perms"] = perms
+    if rotations is not None:
+        meta["elements"] = symmetry_elements(rotations)
+    if frame is not None:
+        meta["K"] = frame
+        cos_t = np.clip((np.trace(frame) - 1.0) / 2.0, -1.0, 1.0)
+        meta["frame_rotation_deg"] = float(np.degrees(np.arccos(cos_t)))
+    return SymmetryBasis(S=S, blocks=tuple(blocks), group="", meta=meta)
 
 
 def load_basis(
@@ -187,7 +299,10 @@ def load_basis(
     ----------
     source : str, AssembledBasis, mapping, or object
         A path to an ``.npz`` in the :meth:`SymmetryBasis.to_npz`
-        layout; a backend ``AssembledBasis`` (see :func:`from_assembled`);
+        layout or in the layout the backend's run script writes
+        (``basis.npz`` with ``S, irreps, starts, stops, mult, dims,
+        R_sys, perms, K``); a backend ``AssembledBasis`` (see
+        :func:`from_assembled`);
         or a mapping / object exposing ``S``, ``column_irrep``,
         ``column_degenerate`` (optionally ``column_multiple``,
         ``complex_pair_labels``, ``group``).
@@ -200,7 +315,12 @@ def load_basis(
         Validated for unitarity (``tol = 1e-8``).
     """
     if isinstance(source, (str, bytes)) or hasattr(source, "__fspath__"):
-        basis = SymmetryBasis.from_npz(str(source))
+        with np.load(str(source), allow_pickle=False) as data:
+            pipeline_layout = "starts" in data.files and "irreps" in data.files
+        if pipeline_layout:
+            basis = _from_pipeline_npz(str(source))
+        else:
+            basis = SymmetryBasis.from_npz(str(source))
         if group is not None:
             basis = SymmetryBasis(
                 S=basis.S, blocks=basis.blocks, group=group, meta=basis.meta
@@ -248,6 +368,7 @@ def build_basis(
     fit_seed: int = 0,
     library_path: Optional[str] = None,
     log=None,
+    verbose: bool = True,
 ) -> SymmetryBasis:
     """Build a symmetry-adapted basis from the point-group backend.
 
@@ -292,6 +413,11 @@ def build_basis(
         that is ``library_dir``.
     log : callable, optional
         The backend's progress printer; silent by default.
+    verbose : bool
+        Print :meth:`SymmetryBasis.summary`: the irreps, every symmetry
+        element (rotation axes, mirror normals, inversion) in the
+        reference frame as read off the fitted frame ``K``, and the
+        rotation from the group's standard setting.
 
     Returns
     -------
@@ -341,4 +467,6 @@ def build_basis(
         "blocks": [str(b) for b in lib.blocks],
         "library_dir": library_dir,
     }
+    if verbose:
+        print(basis.summary())
     return basis

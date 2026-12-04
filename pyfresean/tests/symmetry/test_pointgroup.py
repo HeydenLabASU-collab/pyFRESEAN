@@ -139,3 +139,48 @@ def test_build_basis_fits_frame_for_rotated_assembly():
 
 def test_import_pointgroup_backend_returns_module():
     assert import_pointgroup_backend().__name__ in ("pogropro", "pogrosym")
+
+
+def _write_pipeline_npz(path, asm, lib):
+    """Mimic what the backend's run script writes to ``basis.npz``."""
+    basis = backend.libgen.as_adapted_basis(asm, lib)
+    np.savez(
+        path,
+        S=basis.S,
+        irreps=np.array(basis.irreps),
+        starts=np.array([basis.slices[l].start for l in basis.irreps]),
+        stops=np.array([basis.slices[l].stop for l in basis.irreps]),
+        mult=np.array([basis.mult[l] for l in basis.irreps]),
+        dims=np.array([basis.pg.dims[l] for l in basis.irreps]),
+        R_sys=np.array(asm.Rsys),
+        perms=asm.perms,
+        K=asm.K,
+    )
+
+
+@pytest.mark.parametrize("group", ["C3", "D3", "C4"])
+def test_load_basis_reads_pipeline_layout(group, tmp_path):
+    libgen = backend.libgen
+    lib = libgen.load_or_build(group, None, log=lambda *a, **k: None)
+    rng = np.random.default_rng(len(group) + 5)
+    x0 = rng.normal(size=(2, 3)) * 5.0
+    X = np.concatenate([x0 @ R.T for R in lib.pg.elements])
+    asm = libgen.assemble_basis(X, lib, K=np.eye(3), log=lambda *a, **k: None)
+    path = tmp_path / "basis.npz"
+    _write_pipeline_npz(path, asm, lib)
+    loaded = load_basis(str(path), group=group)
+    direct = from_assembled(asm, group=group)
+    assert loaded.labels == direct.labels
+    for b in direct.blocks:
+        lb = loaded.block(b.label)
+        assert lb.complex_pair == b.complex_pair, b.label
+        assert (
+            lb.degeneracy == b.degeneracy and lb.multiplicity == b.multiplicity
+        )
+    assert "elements" in loaded.meta
+    a = rng.normal(size=(loaded.n_dof, loaded.n_dof))
+    a = a @ a.T
+    r1 = symmetry_adapted_modes(a, loaded)
+    r2 = symmetry_adapted_modes(a, direct)
+    assert np.allclose(r1.eigenvalues, r2.eigenvalues)
+    assert np.isclose(r1.epsilon[0], r2.epsilon[0])

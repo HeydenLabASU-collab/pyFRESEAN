@@ -37,6 +37,7 @@ import numpy as np
 
 from pyfresean.exceptions import pyFRESEANWarning
 from pyfresean.symmetry.basis import IrrepBlock, SymmetryBasis
+from pyfresean.symmetry.elements import symmetry_elements
 
 if TYPE_CHECKING:
     from MDAnalysis.core.groups import AtomGroup
@@ -215,6 +216,7 @@ def cyclic_basis(
     axis: Optional[np.ndarray] = None,
     reference_positions: Optional[np.ndarray] = None,
     angle_tolerance: float = np.deg2rad(5.0),
+    verbose: bool = True,
 ) -> SymmetryBasis:
     """Build the ``C_n`` symmetry-adapted basis for a FRESEAN selection.
 
@@ -236,6 +238,10 @@ def cyclic_basis(
     angle_tolerance : float
         Warn when the fitted copy-0 → copy-1 rotation angle differs from
         ``2π/n`` by more than this (radians).
+    verbose : bool
+        Print :meth:`SymmetryBasis.summary` — the axis found (or given),
+        the fitted rotation angle and the geometry residual — so the
+        symmetry elements read off the structure are always reported.
 
     Returns
     -------
@@ -302,16 +308,21 @@ def cyclic_basis(
     if real_only:
         S = np.ascontiguousarray(S.real)
 
-    return SymmetryBasis(
+    basis = SymmetryBasis(
         S=S,
         blocks=tuple(blocks),
         group=f"C{n}",
         meta={
             "order": n,
             "axis": axis_vec,
+            "axis_source": "given" if axis is not None else "fitted",
             "layout": layout,
             "fitted_axis": fitted_axis,
             "fitted_angle": fitted_angle,
             "geometry_rmsd": rmsd,
+            "elements": symmetry_elements(rotations),
         },
     )
+    if verbose:
+        print(basis.summary())
+    return basis

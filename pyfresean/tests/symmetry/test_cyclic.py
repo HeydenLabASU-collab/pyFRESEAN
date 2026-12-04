@@ -126,3 +126,40 @@ def test_copy_layout_validation():
         copy_layout(u.atoms, [copies[0], copies[0], copies[1]])
     with pytest.raises(ValueError, match="at least two"):
         copy_layout(u.atoms, [copies[0]])
+
+
+def test_symmetry_elements_reported(capsys):
+    from pyfresean.symmetry.elements import (
+        classify_operation,
+        format_symmetry_elements,
+        symmetry_elements,
+    )
+
+    u, copies, _ = cyclic_assembly(3, 2, AXIS, seed=8)
+    basis = cyclic_basis(u.atoms, copies, verbose=True)
+    out = capsys.readouterr().out
+    assert "C3 axis along" in out and "120.00 deg" in out
+    elements = basis.meta["elements"]
+    c3 = [e for e in elements if e.kind == "C"]
+    assert len(c3) == 1 and c3[0].order == 3 and c3[0].count == 2
+    assert np.allclose(np.abs(c3[0].axis @ (AXIS / np.linalg.norm(AXIS))), 1.0)
+    assert "C3 axis" in format_symmetry_elements(elements)
+
+    # improper operations
+    sigma = classify_operation(np.diag([1.0, 1.0, -1.0]))
+    assert sigma.kind == "sigma" and np.allclose(np.abs(sigma.axis), [0, 0, 1])
+    assert classify_operation(-np.eye(3)).kind == "i"
+    s4 = classify_operation(-rotation_matrix([0, 0, 1], 3 * np.pi / 2))
+    assert s4.kind == "S" and s4.order == 4 and s4.power == 1
+    c2 = classify_operation(rotation_matrix([1, 0, 0], np.pi))
+    assert c2.kind == "C" and c2.order == 2
+    # merging: C3 and C3^2 share one axis; the identity is kept
+    ops = [np.eye(3)] + [
+        rotation_matrix(AXIS, 2 * np.pi * p / 3) for p in (1, 2)
+    ]
+    merged = symmetry_elements(ops)
+    assert [e.kind for e in merged] == ["C", "E"]
+    assert merged[0].count == 2
+    silent = cyclic_basis(u.atoms, copies, verbose=False)
+    assert capsys.readouterr().out == ""
+    assert silent.meta["axis_source"] == "fitted"

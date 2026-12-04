@@ -110,6 +110,14 @@ examples/input_data/MD-HEWL-303K/input_data/output/
 examples/input_data/**/output/
 examples/input_data/**/*.trr
 examples/input_data/**/*.tpr
+# PCNA CG inputs for notebook 05 (generated or copied; never committed)
+examples/input_data/MD-PCNA-CG/*.gro
+examples/input_data/MD-PCNA-CG/*.mtop
+examples/input_data/MD-PCNA-CG/*.mmat
+examples/input_data/MD-PCNA-CG/*.pdb
+examples/input_data/MD-PCNA-CG/*.npy
+examples/input_data/MD-PCNA-CG/input/
+examples/input_data/MD-PCNA-CG/pointgroup/
 
 # mypy
 .mypy_cache/

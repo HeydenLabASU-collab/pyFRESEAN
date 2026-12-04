@@ -8,6 +8,7 @@ Example notebooks for FRESEAN analysis with the `pyfresean` package.
 | `02_AA_CG-hewl-solution-300K.ipynb` | HEWL, all-atom + coarse-grained, solution, 300 K | CG mapping, FRESEAN on AA and CG, total VDoS overlay, per-mode VDoS (modes 1 & 2), protein cartoon with bead arrows; uses protein-only postprocessed TRR |
 | `03_CG-hewl-fresean-parallel-benchmark.ipynb` | HEWL, CG only, solution, 300 K | CPU detection, serial vs per-phase `parallel=` settings, `benchmark=True` timings, and summary table |
 | `04_CG-hewl-solution-streaming.ipynb` | HEWL, CG only, solution, 300 K | Stream raw solvated `run.tpr`/`run.trr` with MDAnalysis `Unwrap`, build in-memory CG, FRESEAN on CG (no postprocess / no AA FRESEAN) |
+| `05_CG-pcna-symmetry-adapted.ipynb` | PCNA trimer, CG, solution, C₃ | Symmetry-adapted FRESEAN: `cyclic_basis` with the fitted C₃ axis reported, `FRESEAN(symmetry=...)`, ε(ω), modes by irrep (A / E), per-mode spectra, PLUMED input with the rotation-invariant \|z\| of the E pair, cross-check against the C-code matrix and the point-group backend |
 
 Run notebooks from the `examples/` directory so `input_data/` and `output_data/` resolve correctly.
 
@@ -18,3 +19,4 @@ Run notebooks from the `examples/` directory so `input_data/` and `output_data/`
 [`02_AA_CG-hewl-solution-300K.ipynb`](02_AA_CG-hewl-solution-300K.ipynb) expects HEWL **protein-only** files from GROMACS MD + [`postprocess-prot.sh`](input_data/MD-HEWL-303K/postprocess-prot.sh) (see the notebook and [`input_data/README.md`](input_data/README.md)).
 [`03_CG-hewl-fresean-parallel-benchmark.ipynb`](03_CG-hewl-fresean-parallel-benchmark.ipynb) expects the same HEWL protein trajectory files as notebook 02.
 [`04_CG-hewl-solution-streaming.ipynb`](04_CG-hewl-solution-streaming.ipynb) expects only the raw solvated outputs from [`run-slurm.sh`](input_data/MD-HEWL-303K/run-slurm.sh) (`output/run.tpr`, `output/run.trr`); PBC unwrap is done in MDAnalysis, and FRESEAN runs on the in-memory CG universe only.
+[`05_CG-pcna-symmetry-adapted.ipynb`](05_CG-pcna-symmetry-adapted.ipynb) needs a coarse-grained PCNA trajectory with velocities; [`input_data/MD-PCNA-CG/README.md`](input_data/MD-PCNA-CG/README.md) gives the scripts to generate one from PDB 1AXC or to use an existing one, and [`run-notebook-slurm.sh`](input_data/MD-PCNA-CG/run-notebook-slurm.sh) executes the notebook on a cluster node.

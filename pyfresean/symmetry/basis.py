@@ -405,12 +405,48 @@ class SymmetryBasis:
     # -- convenience ------------------------------------------------------
 
     def summary(self) -> str:
-        """One line per irrep: label, ``d_Γ``, ``m_Γ``, real modes."""
-        lines = [f"group {self.group or '?'}: {self.n_dof} DOFs"]
+        """Human-readable report: irreps, and the symmetry elements found.
+
+        The symmetry elements (rotation axes, mirror normals, inversion)
+        come from ``meta["elements"]`` (see
+        :mod:`pyfresean.symmetry.elements`) and are reported in the
+        reference frame of the analysis; ``meta`` entries written by the
+        constructors (fitted angle, geometry residual, frame rotation)
+        are listed after them.
+        """
+        # imported here to keep basis.py free of constructor-side modules
+        from pyfresean.symmetry.elements import (  # pylint: disable=import-outside-toplevel
+            format_symmetry_elements,
+        )
+
+        lines = [
+            f"group {self.group or '?'}: {self.n_particles} particles, "
+            f"{self.n_dof} DOFs"
+        ]
         for b in self.blocks:
             kind = "complex pair" if b.complex_pair else "real"
             lines.append(
                 f"  {b.label:>4s}  d={b.degeneracy}  m={b.multiplicity:4d}  "
                 f"modes={b.n_modes:4d}  ({kind})"
+            )
+        elements = self.meta.get("elements")
+        if elements is not None:
+            lines.append("symmetry elements in the reference frame:")
+            lines.append(format_symmetry_elements(elements))
+        if "fitted_angle" in self.meta:
+            lines.append(
+                "copy 0 -> copy 1 rotation fitted from the structure: "
+                f"{np.rad2deg(float(self.meta['fitted_angle'])):.2f} deg "
+                f"(ideal {360.0 / float(self.meta.get('order', 1)):.2f} deg)"
+            )
+        if "geometry_rmsd" in self.meta:
+            lines.append(
+                "RMS deviation of the reference from exact symmetry: "
+                f"{float(self.meta['geometry_rmsd']):.3f} (structure units)"
+            )
+        if "frame_rotation_deg" in self.meta:
+            lines.append(
+                "frame rotation from the group's standard setting: "
+                f"{float(self.meta['frame_rotation_deg']):.2f} deg"
             )
         return "\n".join(lines)
