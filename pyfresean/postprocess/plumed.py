@@ -55,7 +55,9 @@ def plumed_directions(
 
 def _format_pdb_atom_line(atom, coords: Sequence[float]) -> str:
     record = str(getattr(atom, "record_type", "") or "ATOM")
-    chain = str(getattr(atom, "chainID", "") or getattr(atom, "segid", "") or " ")
+    chain = str(
+        getattr(atom, "chainID", "") or getattr(atom, "segid", "") or " "
+    )
     x, y, z = coords
     return (
         f"{record:<6}{int(atom.index) + 1:5d} "
@@ -160,10 +162,11 @@ def projection_standard_deviations(
     Displacements from ``reference`` are projected with the direction
     weights ``A_i = scale * u_i * sqrt(m_i)``. ``positions`` and
     ``reference`` are MDAnalysis coordinates in angstroms, already in
-    one aligned frame. PLUMED converts the displacements to nanometres
-    and normalizes each ``DIRECTION``, so these values match
-    ``plumed driver``. The protocol uses half of each value as
-    ``SIGMA``. ``scale`` must match the mode PDB.
+    one aligned frame. PLUMED converts the displacements to nanometres,
+    normalizes each ``DIRECTION``, and divides by the number of atoms
+    because the displacement weights are normalized to sum to one.
+    These values match ``plumed driver``. The protocol uses half of
+    each value as ``SIGMA``. ``scale`` must match the mode PDB.
     """
     frames = _position_frames(positions)
     if frames.shape[0] == 0:
@@ -183,10 +186,16 @@ def projection_standard_deviations(
     lengths = np.linalg.norm(directions, axis=(1, 2))
     if not np.all(np.isfinite(lengths)) or np.any(lengths == 0.0):
         raise ValueError("directions must be finite and nonzero")
-    projections = np.einsum(
-        "mai,fai->fm",
-        directions / lengths[:, None, None],
-        (frames - origin) * _ANGSTROM_TO_NM,
+    # PLUMED normalizes the per-atom displacement weights so they sum to
+    # one. Equal weights therefore make the collective variable the full
+    # dot product divided by the number of atoms.
+    projections = (
+        np.einsum(
+            "mai,fai->fm",
+            directions / lengths[:, None, None],
+            (frames - origin) * _ANGSTROM_TO_NM,
+        )
+        / n_atoms
     )
     if not np.all(np.isfinite(projections)):
         raise ValueError("projections must be finite")
@@ -258,7 +267,9 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
     and 300 K.
     """
     widths = [float(value) for value in sigmas]
-    if not widths or any(not np.isfinite(value) or value <= 0.0 for value in widths):
+    if not widths or any(
+        not np.isfinite(value) or value <= 0.0 for value in widths
+    ):
         raise ValueError("sigmas must be positive and finite")
     if not np.isfinite(height) or height <= 0.0:
         raise ValueError("height must be positive and finite")
@@ -268,7 +279,9 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
         raise ValueError("temperature must be positive and finite")
 
     pace = _deposition_steps(timestep, deposition)
-    arguments = ",".join(f"pca.eig-{index}" for index in range(1, len(widths) + 1))
+    arguments = ",".join(
+        f"pca.eig-{index}" for index in range(1, len(widths) + 1)
+    )
     text = (
         f"PCAVARS REFERENCE={reference} TYPE=OPTIMAL LABEL=pca\n"
         "\n"

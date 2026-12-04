@@ -102,10 +102,11 @@ def test_projection_standard_deviations():
     mode_a[0, 0] = 1.0
     mode_b = np.zeros((2, 3))
     mode_b[1, 2] = 1.0
-    # PLUMED normalizes each DIRECTION, then dots it with dx in nm.
+    # PLUMED normalizes displacement weights to sum to one, so two atoms
+    # divide the dot product by 2.
     expected = [
-        np.std([0.0, 0.1, 0.3]),
-        np.std([0.0, 0.1, 0.1]),
+        np.std([0.0, 0.1, 0.3]) / 2.0,
+        np.std([0.0, 0.1, 0.1]) / 2.0,
     ]
 
     got = projection_standard_deviations(
@@ -163,7 +164,10 @@ def test_write_plumed_metad_input(tmp_path):
     out_path = tmp_path / "plumed-mode-metadyn.dat"
     write_plumed_metad_input(str(out_path), [0.001, 0.001])
     text = out_path.read_text(encoding="utf-8")
-    assert "PCAVARS REFERENCE=plumed-mode-input.pdb TYPE=OPTIMAL LABEL=pca\n" in text
+    assert (
+        "PCAVARS REFERENCE=plumed-mode-input.pdb TYPE=OPTIMAL LABEL=pca\n"
+        in text
+    )
     assert "ARG=pca.eig-1,pca.eig-2\n" in text
     assert "PACE=500\n" in text
     assert "HEIGHT=0.1\n" in text
