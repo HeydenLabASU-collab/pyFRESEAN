@@ -24,7 +24,7 @@ The rules for this file:
   weights so they sum to one, to match ``plumed driver`` calculation. 
   The previous standard deviation was larger by the atom
   count, so the metadynamics ``SIGMA`` was too wide. Notebook 02
-  now uses the corrected widths. (PR #26)
+  now uses the corrected widths. (PR #27)
 
 ### Added
 - ``cg_universe`` and ``build_universe`` take ``parallel`` with one phase,
