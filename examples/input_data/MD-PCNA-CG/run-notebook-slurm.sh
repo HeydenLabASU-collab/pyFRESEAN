@@ -15,7 +15,16 @@
 #   source activate <env>        # <-- supply your own
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."   # examples/
+# Under sbatch the script runs from Slurm's spool copy, so locate the examples/
+# directory from the submission directory (fall back to the script's own
+# location when run directly with bash).
+if [ -n "${SLURM_SUBMIT_DIR:-}" ]; then
+  cd "$SLURM_SUBMIT_DIR/../.."
+else
+  cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+fi
+[ -f 05_CG-pcna-symmetry-adapted.ipynb ] || { echo "run this from examples/input_data/MD-PCNA-CG/"; exit 1; }
+echo "working in $(pwd)"
 
 export PCNA_DATA="${PCNA_DATA:-input_data/MD-PCNA-CG}"
 export PCNA_STOP="${PCNA_STOP:-200000}"     # frames; ~30 GB for 1512 beads, 100 bins

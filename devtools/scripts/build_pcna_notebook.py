@@ -33,57 +33,47 @@ def code(text: str) -> None:
 md(r"""
 # Symmetry-adapted FRESEAN of the PCNA trimer (coarse-grained, C$_3$)
 
-PCNA (proliferating cell nuclear antigen) is a homotrimeric DNA sliding clamp with
-three-fold rotational symmetry, point group **C$_3$**. This notebook runs FRESEAN on a
-coarse-grained (CG) PCNA trajectory **with symmetry adaptation**: the correlation
-matrix is block-diagonalized by the irreducible representations (irreps) of C$_3$, every
-mode gets an irrep label, and the symmetry-deviation $\varepsilon(\omega)$ tells how far
-the sampled dynamics are from exact three-fold symmetry.
+PCNA is a homotrimeric DNA sliding clamp with three-fold rotational symmetry (point group
+**C$_3$**). This notebook runs FRESEAN on a coarse-grained (CG) PCNA trajectory **with
+symmetry adaptation**: every mode gets an irrep label, the $E$ pairs come out exactly
+degenerate, and $\varepsilon(\omega)$ reports how far the sampled dynamics are from
+three-fold symmetry.
 
-**What symmetry adaptation does.** FRESEAN builds the frequency-resolved, mass-weighted
-velocity correlation matrix $\tilde{\mathbf C}(\omega)$ ($3N \times 3N$ for $N$ beads) and
-diagonalizes it per frequency. A point-group operation $g$ acts on the $3N$ velocity
-degrees of freedom as $\mathbf D(g) = \mathbf T(g) \otimes \mathbf R(g)$ — a permutation
-$\mathbf T(g)$ of the beads times the spatial rotation $\mathbf R(g)$. If the ensemble is
-invariant under the group, $\tilde{\mathbf C}(\omega)$ commutes with every $\mathbf D(g)$,
-and a change of basis $\mathbf S$ (built from the geometry alone, the same at every
-$\omega$) block-diagonalizes it:
+**The method in five lines.** FRESEAN diagonalizes the frequency-resolved, mass-weighted
+velocity correlation matrix $\tilde{\mathbf C}(\omega)$ ($3N \times 3N$, $N$ beads). A group
+operation $g$ acts on the $3N$ velocity components as
+$\mathbf D(g) = \mathbf T(g) \otimes \mathbf R(g)$: a permutation of the beads times the
+spatial rotation. If the ensemble is symmetric, $\tilde{\mathbf C}$ commutes with every
+$\mathbf D(g)$ and one geometry-only basis $\mathbf S$ block-diagonalizes it at every
+frequency:
 
 $$
 \mathbf S^{\dagger}\, \mathcal A[\tilde{\mathbf C}(\omega)]\, \mathbf S
   = \bigoplus_\Gamma \big( \mathbf I_{d_\Gamma} \otimes \bar{\mathbf c}_\Gamma(\omega) \big),
 \qquad
 \mathcal A[\tilde{\mathbf C}] = \frac{1}{|G|} \sum_{g \in G} \mathbf D(g)\, \tilde{\mathbf C}\, \mathbf D(g)^{\mathsf T},
+\qquad
+\varepsilon^2 = 1 - \frac{\lVert \mathcal A[\tilde{\mathbf C}] \rVert_F^2}{\lVert \tilde{\mathbf C} \rVert_F^2}.
 $$
 
-where $\Gamma$ runs over the irreps ($A$ and the two-dimensional $E$ for C$_3$),
-$d_\Gamma$ is the dimension of $\Gamma$ (the number of degenerate partners that share every
-eigenvalue) and $\mathcal A$ is the group average, the exactly symmetric part of
-$\tilde{\mathbf C}$. The symmetry-adapted modes are the eigenvectors of
-$\mathcal A[\tilde{\mathbf C}(\omega)]$, found block by block; what the group average
-discards is measured by
+$\Gamma$ runs over the irreps ($A$, and the two-dimensional $E$ for C$_3$), $d_\Gamma$ is the
+number of degenerate partners, $\mathcal A$ is the group average (the exactly symmetric
+part of $\tilde{\mathbf C}$), and $\varepsilon$ is the fraction of $\tilde{\mathbf C}$ that
+$\mathcal A$ discards. The symmetry-adapted modes are the eigenvectors of
+$\mathcal A[\tilde{\mathbf C}(\omega)]$, found block by block. For PCNA the ring-opening
+motions live in $E$; its two partners $(a, b)$ are biased through the rotation-invariant
+$|z| = \sqrt{a^2 + b^2}$ so the three equivalent open states are treated alike.
 
-$$
-\varepsilon(\omega)^2 = 1 - \frac{\lVert \mathcal A[\tilde{\mathbf C}(\omega)] \rVert_F^2}{\lVert \tilde{\mathbf C}(\omega) \rVert_F^2},
-$$
-
-zero for an exactly symmetric matrix and growing with sampling noise and genuine symmetry
-breaking. For PCNA the physically interesting ring-opening motions live in the $E$ irrep;
-its two partners $(a, b)$ are combined into the rotation-invariant collective variable
-$|z| = \sqrt{a^2 + b^2}$ for biasing, so that the three symmetry-equivalent open states are
-biased equally.
-
-**Data.** The CG trajectory and reference files are *not* in the repository (they are
-gigabytes). `input_data/MD-PCNA-CG/README.md` explains how to produce your own from the
-PCNA crystal structure (all-atom GROMACS MD → protein-only trajectory → pyFRESEAN
-coarse-graining) or how to point this notebook at an existing CG trajectory. All paths and
-sizes are set in the next cell; the environment variable `PCNA_DATA` overrides the data
-directory so the notebook can be executed unattended (see `run-notebook-slurm.sh`).
+**Data.** The CG files are not in the repository; `input_data/MD-PCNA-CG/README.md` says
+how to generate or link them. `PCNA_DATA` and the other environment variables in the next
+cell let `run-notebook-slurm.sh` execute the notebook unattended.
 """)
 
 # --------------------------------------------------------------------------- #
 md(r"""
 ## Setup — paths and analysis parameters
+
+**Takeaway:** the correlation matrix alone needs $n_\mathrm{corr}(3N)^2 \times 8$ bytes (16.5 GB for PCNA at 100 bins) — size the job from the estimate printed below, not from the frame count.
 
 - **`DATA`** — directory with the CG reference structure, the CG trajectory (with
   velocities) and a mass table. Override with `PCNA_DATA=/path/to/dir`.
@@ -166,6 +156,8 @@ print(f"data directory: {DATA.resolve()}")
 md(r"""
 ## 1. Load the coarse-grained trajectory, masses and chains
 
+**Takeaway:** FRESEAN is mass-weighted, so bead masses must be supplied explicitly; the split into three chains is the only symmetry input the user makes.
+
 The CG files come from outside pyFRESEAN (the lab's FRESEAN C-code tool chain or
 `CoarseGrain.cg_universe`, see the README), so the bead masses are supplied explicitly.
 The small reader below handles the FRESEAN `.mtop` format; a `.npy` array or a `.tpr`
@@ -228,6 +220,8 @@ print("beads per chain:", [c.n_atoms for c in copies])
 md(r"""
 ## 2. The C$_3$ symmetry-adapted basis
 
+**Takeaway:** the axis and the chain correspondence are read off the reference structure and reported; a fitted angle far from 120° or a large RMS deviation means the chains or the frame are wrong — fix that before analysing any dynamics.
+
 `cyclic_basis` builds $\mathbf S = \boldsymbol{\mathcal R}\,(\mathbf T_3 \otimes \mathbf I_3)$:
 the unitary discrete Fourier matrix $\mathbf T_3$ over the chain index, with the rotation
 $\mathbf R_p = \mathbf R(\hat{\mathbf n}, 2\pi p/3)$ attached to chain $p$. The axis
@@ -257,7 +251,61 @@ print(f"RMS deviation of the reference from exact C3 symmetry: {basis.meta['geom
 
 # --------------------------------------------------------------------------- #
 md(r"""
+### The same basis from the general point-group library
+
+`cyclic_basis` is the closed-form C$_n$ construction. For every other point group
+($D_n$, $T$, $O$, $I$, …) pyFRESEAN hands the construction to the point-group backend:
+`build_basis` loads the stored irrep slices for the group, places the group on the
+reference (frame rotation $K$ plus the bead permutation of every operation) and assembles
+$\mathbf S$ orbit by orbit. For an ideal structure the placement is found by
+nearest-neighbour matching; a protein reference deviates from exact symmetry by Ångströms
+(PCNA: 0.9 Å RMS, up to 7 Å for single beads), so here the placement is taken from the
+chain layout instead (`copies=`), exactly as the lab's pipeline does with chain-major
+beads. For C$_3$ both routes must span the same $A$ and $E$ subspaces; the cell checks that
+through the isotypic projectors $\mathbf P_\Gamma = \mathbf S_\Gamma \mathbf S_\Gamma^{\dagger}$,
+which do not depend on the arbitrary choices inside each block. Skipped when the backend
+is not importable (`SYMMETRY_LIBRARY_PATH=<clone>`).
+""")
+code(r"""
+from pyfresean.symmetry import build_basis
+from pyfresean.symmetry.pointgroup import import_pointgroup_backend
+
+
+def isotypic_projector(b, label):
+    blk = b.block(label)
+    if blk.complex_pair:
+        cols = blk.complex_sector(b.S)
+        p = cols @ cols.conj().T
+        return np.real(p + p.conj())
+    cols = b.S[:, blk.columns]
+    return np.real(cols @ cols.conj().T)
+
+
+LIBRARY_DIR = os.environ.get("SYMMETRY_LIBRARY_DIR")   # e.g. <clone>/05-PoGroSym/library
+try:
+    import_pointgroup_backend()
+except ImportError as exc:
+    print("point-group backend not importable; skipping:", exc)
+    library_basis = None
+else:
+    library_basis = build_basis(
+        beads, "C3", copies=copies, reference_positions=ref_positions,
+        library_dir=LIBRARY_DIR, verbose=True,
+    )
+    for label in ("A", "E"):
+        p_cyc, p_lib = isotypic_projector(basis, label), isotypic_projector(library_basis, label)
+        print(f"{label}: |P_cyclic - P_library|_F / |P|_F = "
+              f"{np.linalg.norm(p_cyc - p_lib) / np.linalg.norm(p_cyc):.2e}")
+    lib_axis = library_basis.meta["elements"][0].axis
+    print(f"angle between the cyclic-basis axis and the library frame's C3 axis: "
+          f"{np.degrees(np.arccos(np.clip(abs(axis @ lib_axis), -1, 1))):.3f} deg")
+""")
+
+# --------------------------------------------------------------------------- #
+md(r"""
 ## 3. Run FRESEAN with symmetry adaptation
+
+**Takeaway:** `symmetry=` changes only the eigen step; the correlation matrix and the VDoS are exactly those of a plain run.
 
 `Align` superimposes every frame on the reference (the frame of $\mathbf S$);
 `RemoveRigidVelocity` optionally subtracts rigid-body translation and rotation. The
@@ -300,6 +348,8 @@ print({k: round(v, 1) for k, v in analysis.benchmark.items()})
 md(r"""
 ## 4. Symmetry deviation $\varepsilon(\omega)$
 
+**Takeaway:** one number per frequency for how non-symmetric the sampled matrix is; small at low $\omega$ (well-sampled collective motion), growing with $\omega$ and shrinking with trajectory length.
+
 $\varepsilon$ at every frequency bin, from the stored correlation matrix. Expect it to be
 smallest at low frequency (where the slow, collective motions are sampled many times
 over) and to rise with $\omega$. For reference, the lab's point-group pipeline on the
@@ -325,6 +375,8 @@ print("epsilon at the mode bins:", {float(f): round(float(e), 4) for f, e in zip
 # --------------------------------------------------------------------------- #
 md(r"""
 ## 5. Modes by irrep at $\omega = 0$
+
+**Takeaway:** every mode is labelled; $E$ eigenvalues come in exactly degenerate pairs; the leading $A$ mode and $E$ pair are the biasing candidates.
 
 `results.eigenvalues` are sorted over *all* modes at each bin; `results.mode_irreps`,
 `mode_degenerate` and `mode_multiple` say which irrep, which partner ($\mu$), and which
@@ -363,7 +415,76 @@ print("top A mode index:", a_top, " top E pair indices:", e_pair,
 
 # --------------------------------------------------------------------------- #
 md(r"""
+## 5b. What symmetry adaptation changed: plain vs symmetry-adapted modes
+
+**Takeaway:** plain FRESEAN modes are unlabelled mixtures of irreps and the would-be
+$E$ pairs come out split and arbitrarily rotated; symmetry adaptation re-partitions the
+*same* total (the trace is preserved) into labelled, exactly degenerate modes.
+
+The plain eigenvectors $\mathbf v_k$ of $\tilde{\mathbf C}(0)$ are projected onto the
+isotypic subspaces, $p_A(k) = \lVert \mathbf P_A \mathbf v_k \rVert^2$ and $p_E = 1 - p_A$:
+how pure each plain mode is. The two plain eigenvalues closest to the $E_1$ pair show the
+$O(\varepsilon)$ splitting that symmetry adaptation removes, and the overlap matrix
+$|\mathbf v_k \cdot \mathbf w_l|$ between the leading plain and symmetry-adapted modes shows
+which plain mode corresponds to which labelled mode.
+""")
+code(r"""
+k_corr = int(np.argmin(np.abs(res.corr_freqs - res.mode_freqs[k0])))
+c0 = res.corr_matrix[k_corr]
+plain_vals, plain_vecs = np.linalg.eigh(c0)
+order = np.argsort(plain_vals)[::-1]
+plain_vals, plain_vecs = plain_vals[order], plain_vecs[:, order].T   # rows = modes
+
+print(f"trace check: plain {plain_vals.sum():.6g}  symmetry-adapted {vals.sum():.6g}")
+
+n_show = 20
+p_a = isotypic_projector(basis, "A")
+purity_a = np.einsum("ki,ij,kj->k", plain_vecs[:n_show], p_a, plain_vecs[:n_show])
+fig, axes = plt.subplots(1, 2, figsize=(11, 3.8))
+ax = axes[0]
+ax.bar(np.arange(1, n_show + 1), purity_a, color="tab:blue", label="A content")
+ax.bar(np.arange(1, n_show + 1), 1 - purity_a, bottom=purity_a, color="tab:red", label="E content")
+ax.set_xlabel("plain FRESEAN mode (rank)")
+ax.set_ylabel("irrep content")
+ax.set_ylim(0, 1)
+ax.set_title(r"Irrep purity of plain modes at $\omega = 0$")
+ax.legend(loc="lower right")
+
+ax = axes[1]
+w = res.eigenvectors[k0][:n_show]
+overlap = np.abs(plain_vecs[:n_show] @ w.T)
+im = ax.imshow(overlap, cmap="Greys", vmin=0, vmax=1, origin="lower")
+ax.set_xlabel("symmetry-adapted mode (rank)")
+ax.set_ylabel("plain mode (rank)")
+ax.set_xticks(range(n_show)); ax.set_xticklabels([f"{l}{m + 1}" for l, m in zip(irr[:n_show], mult[:n_show])], rotation=90, fontsize=7)
+ax.set_yticks(range(0, n_show, 2)); ax.set_yticklabels(range(1, n_show + 1, 2))
+ax.set_title(r"$|v_k \cdot w_l|$")
+fig.colorbar(im, ax=ax, fraction=0.046)
+plt.tight_layout()
+plt.show()
+
+# the E1 pair: the two plain modes that overlap it most are split in eigenvalue
+# and rotated inside the pair; their span should still be (mostly) the E1 span
+e1_val = vals[e_pair[0]]
+w_pair = res.eigenvectors[k0][e_pair]
+overlap_pair = np.sum((plain_vecs @ w_pair.T) ** 2, axis=1)   # per plain mode
+near = np.argsort(overlap_pair)[::-1][:2]
+span = overlap_pair[near].sum() / 2.0
+print(f"E1 symmetry-adapted eigenvalue: {e1_val:.6g} (x2, exactly degenerate)")
+print(f"plain modes overlapping E1 most: ranks {near[0] + 1} and {near[1] + 1}, eigenvalues "
+      f"{plain_vals[near[0]]:.6g}, {plain_vals[near[1]]:.6g} "
+      f"(split {abs(plain_vals[near[0]] - plain_vals[near[1]]) / e1_val:.1%})")
+print(f"fraction of those two plain modes lying in the E1 pair: {span:.3f}")
+purity = np.maximum(purity_a, 1.0 - purity_a)
+print(f"irrep purity of the top {n_show} plain modes: {np.mean(purity > 0.9):.0%} above 0.9, "
+      f"least pure = rank {int(np.argmin(purity)) + 1} at {purity.min():.2f}")
+""")
+
+# --------------------------------------------------------------------------- #
+md(r"""
 ## 6. Per-mode spectra of the leading $A$ mode and $E$ pair
+
+**Takeaway:** where each motion lives in frequency; the two $E$ partners must agree to within $\varepsilon$, a free convergence check.
 
 Projecting the full correlation matrix onto a fixed mode,
 $g_k(\omega) = \mathbf v_k^{\mathsf T} \tilde{\mathbf C}(\omega) \mathbf v_k$, shows how much
@@ -388,6 +509,8 @@ print("E partner spectra relative difference:",
 # --------------------------------------------------------------------------- #
 md(r"""
 ## 7. PLUMED input: $A_1$ and the rotation-invariant $|z|$ of $E_1$
+
+**Takeaway:** a ready-to-run two-dimensional metadynamics input on (symmetric, asymmetric) ring opening.
 
 The three CG modes are written as `DIRECTION` records for `PCAVARS` (on the CG beads;
 for an all-atom bias, backmap the CG modes to atoms first — `CoarseGrain.backmap_modes`
@@ -432,6 +555,8 @@ print(metad_dat.read_text())
 md(r"""
 ## 8. Cross-check against the lab's C-code matrix (optional)
 
+**Takeaway:** the same block diagonalization on the C-code matrix with the backend's basis must reproduce the pipeline's numbers exactly; with `cyclic_basis` it shows how much two independent axis fits differ.
+
 If the FRESEAN C-code matrix `matrix_cg.mmat` and the point-group backend's `basis.npz`
 for the same system are available, the same block diagonalization can be run on slab 0
 of that matrix. With the backend basis this reproduces the pipeline's report numbers
@@ -473,6 +598,8 @@ else:
 # --------------------------------------------------------------------------- #
 md(r"""
 ## 9. The leading modes on the beads
+
+**Takeaway:** $A_1$ should look three-fold symmetric, the $E$ pair like two asymmetric deformations related by a 90° phase.
 
 Arrows at every bead along the Cartesian displacement of the mode
 (`cartesian_displacements` undoes the mass weighting). Requires `py3Dmol`

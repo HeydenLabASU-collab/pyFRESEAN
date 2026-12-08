@@ -355,6 +355,66 @@ def load_basis(
     return basis
 
 
+def _frame_from_axis(axis: np.ndarray) -> np.ndarray:
+    """Right-handed orthonormal frame ``K`` whose third column is ``axis``
+    (the backend's standard setting puts the principal axis along z)."""
+    z = np.asarray(axis, dtype=np.float64)
+    z = z / np.linalg.norm(z)
+    helper = np.array([1.0, 0.0, 0.0])
+    if abs(z @ helper) > 0.9:
+        helper = np.array([0.0, 1.0, 0.0])
+    x = helper - (helper @ z) * z
+    x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    return np.column_stack([x, y, z])
+
+
+def _cyclic_frame_and_perms(
+    atomgroup: "AtomGroup", copies: Sequence[Any], X: np.ndarray, pg: Any
+) -> tuple[np.ndarray, np.ndarray]:
+    """Frame ``K`` and bead permutations of every element of a cyclic
+    group from the copy layout (no nearest-neighbour matching).
+
+    The axis is fitted through the copies with the convention that copy
+    ``0 → 1`` is a positive rotation; each element ``R_sys(g) = K R(g) Kᵀ``
+    is classified as ``C_n^k`` about ``±axis`` and maps copy ``c`` to
+    ``c ± k``.
+    """
+    from pyfresean.symmetry.cyclic import (  # pylint: disable=import-outside-toplevel
+        copy_layout,
+        cyclic_axis,
+    )
+    from pyfresean.symmetry.elements import (  # pylint: disable=import-outside-toplevel
+        classify_operation,
+    )
+
+    layout = copy_layout(atomgroup, copies)
+    n, _ = layout.shape
+    if int(pg.order) != n:
+        raise ValueError(
+            f"group {pg.name} has order {pg.order} but {n} copies were given; "
+            "`copies` is only for cyclic groups C_n with n copies"
+        )
+    axis, _ = cyclic_axis(X, layout)
+    K = _frame_from_axis(axis)
+    perms = np.empty((n, layout.size), dtype=int)
+    for g, R in enumerate(pg.elements):
+        el = classify_operation(K @ np.asarray(R, dtype=np.float64) @ K.T)
+        if el.kind == "E":
+            shift = 0
+        elif el.kind == "C":
+            sign = 1 if float(el.axis @ axis) > 0 else -1
+            shift = (sign * el.power * (n // el.order)) % n
+        else:
+            raise ValueError(
+                f"group {pg.name} contains an improper operation; "
+                "`copies` is only for cyclic groups C_n"
+            )
+        for c in range(n):
+            perms[g, layout[c]] = layout[(c + shift) % n]
+    return K, perms
+
+
 def build_basis(
     atomgroup: "AtomGroup",
     group: str,
@@ -363,6 +423,7 @@ def build_basis(
     library_dir: Optional[str] = None,
     frame: Optional[np.ndarray] = None,
     perms: Optional[Sequence[Sequence[int]]] = None,
+    copies: Optional[Sequence[Any]] = None,
     match_tol: float = 0.0,
     fit_samples: int = 4000,
     fit_seed: int = 0,
@@ -402,6 +463,15 @@ def build_basis(
         ``(|G|, N)`` bead permutations in the backend's element order,
         when the correspondence is known; skips the nearest-neighbour
         matching.
+    copies : sequence of AtomGroups, optional
+        For a cyclic group ``C_n`` only: the ``n`` symmetry-related copies
+        of the asymmetric unit in matching internal order (as for
+        :func:`pyfresean.symmetry.cyclic_basis`). The frame is then taken
+        from the axis fitted through the copies and the bead permutations
+        follow from the copy layout, so no nearest-neighbour matching is
+        done. Use this for proteins, whose reference structures deviate
+        from exact symmetry by more than the matching tolerance allows
+        (a few Å for PCNA); ``frame`` and ``perms`` are then ignored.
     match_tol : float
         Bead-matching tolerance in the units of ``reference_positions``
         (``0`` → 25 % of the shortest bead-bead distance).
@@ -446,6 +516,9 @@ def build_basis(
         X = X - X.mean(axis=0)
 
     lib = libgen.load_or_build(group, library_dir, log=quiet)
+    if copies is not None:
+        K, perms = _cyclic_frame_and_perms(atomgroup, copies, X, lib.pg)
+        frame = K
     if frame is None:
         K = adapt.fit_frame(
             X, lib.pg, n_random=int(fit_samples), seed=int(fit_seed), log=quiet

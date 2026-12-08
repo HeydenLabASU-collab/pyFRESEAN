@@ -184,3 +184,37 @@ def test_load_basis_reads_pipeline_layout(group, tmp_path):
     r2 = symmetry_adapted_modes(a, direct)
     assert np.allclose(r1.eigenvalues, r2.eigenvalues)
     assert np.isclose(r1.epsilon[0], r2.epsilon[0])
+
+
+def test_build_basis_copies_route_matches_cyclic_basis():
+    """A reference that deviates from exact symmetry (protein-like): the
+    nearest-neighbour matching fails, the copy layout route does not."""
+    rng = np.random.default_rng(77)
+    tilted = rng.normal(size=3)
+    u, copies, pos = cyclic_assembly(3, 4, tilted, seed=78)
+    noisy = pos + rng.normal(scale=0.8, size=pos.shape)
+    with pytest.raises(ValueError, match="does not map"):
+        build_basis(u.atoms, "C3", reference_positions=noisy, verbose=False)
+    lib = build_basis(
+        u.atoms, "C3", reference_positions=noisy, copies=copies, verbose=False
+    )
+    cyc = cyclic_basis(
+        u.atoms, copies, reference_positions=noisy, verbose=False
+    )
+    for label in ("A", "E"):
+        assert np.allclose(
+            _isotypic_projector(lib, label),
+            _isotypic_projector(cyc, label),
+            atol=1e-10,
+        )
+    assert np.allclose(
+        np.abs(lib.meta["elements"][0].axis @ cyc.meta["axis"]), 1.0
+    )
+    with pytest.raises(ValueError, match="only for cyclic"):
+        build_basis(
+            u.atoms,
+            "D3",
+            reference_positions=noisy,
+            copies=copies,
+            verbose=False,
+        )
