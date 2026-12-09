@@ -80,10 +80,15 @@ md(r"""
 - **`N_CHAINS`** — 3 for PCNA. Beads must be *chain-major* (all beads of chain A, then
   chain B, then chain C) with the same internal order in each chain, or carry a per-chain
   `segid`; `COPIES_BY` selects which.
-- **`START` / `STOP` / `STEP`** — frame window. The memory footprint is printed below:
-  $3N \times n_\mathrm{frames} \times 8$ bytes for the velocities, the same again for their
-  spectra, and $n_\mathrm{corr} \times (3N)^2 \times 8$ bytes for the correlation matrix.
-  With 1 512 beads, `N_CORR = 100` and 200 000 frames this is about 30 GB.
+- **`START` / `STOP` / `STEP`** — frame window (`PCNA_STOP=all` uses every frame). The
+  memory footprint is printed below: $3N \times n_\mathrm{frames} \times 8$ bytes for the
+  velocities, the same again for their spectra, and $n_\mathrm{corr} \times (3N)^2 \times 8$
+  bytes for the correlation matrix. With 1 512 beads and `N_CORR = 100` that is 16.5 GB for
+  the matrix plus 72 GB for 1 000 000 frames (the velocities are freed after the FFT).
+  Run time is dominated by the correlation build, $\propto (3N)^2\, n_\mathrm{frames} \log
+  n_\mathrm{frames}$: about 40 min per 50 000 frames on 8 threads for PCNA, ~15 h for the
+  full trajectory on 8 threads or ~4–5 h on 32 (`PCNA_THREADS`, default = the Slurm
+  allocation).
 - **`N_CORR`, `DT`, `SIGMA`** — FRESEAN spectral parameters (match the lab's C-code run so
   that the comparison at the end is like for like).
 - **`MODE_FREQS`** — wavenumbers (cm$^{-1}$) at which modes are diagonalized; $\varepsilon$
@@ -127,8 +132,11 @@ N_CHAINS = 3
 COPIES_BY = "chain-major"             # "chain-major" or "segid"
 
 START = 0
-STOP = int(os.environ.get("PCNA_STOP", 200_000))   # None = all frames
+_stop = os.environ.get("PCNA_STOP", "all")          # frame count, or "all"
+STOP = None if _stop.lower() in ("all", "0", "") else int(_stop)
 STEP = 1
+# threads for the correlation build / FFT / eigen (the Slurm allocation by default)
+N_THREADS = int(os.environ.get("PCNA_THREADS", os.environ.get("SLURM_CPUS_PER_TASK", "8")))
 
 N_CORR = 100       # frequency bins (the lab's C-code matrix for PCNA uses 100)
 DT = float(os.environ.get("PCNA_DT", 0.02))   # ps between consecutive frames
@@ -330,9 +338,9 @@ analysis = FRESEAN(
     sigma=SIGMA,
     symmetry=basis,
     parallel={
-        "velocity_fft": {"n_jobs": 1, "omp_threads": 8},
-        "corr_matrix": {"n_jobs": 8, "omp_threads": 1},
-        "eigen": {"n_jobs": 1, "omp_threads": 8},
+        "velocity_fft": {"n_jobs": 1, "omp_threads": N_THREADS},
+        "corr_matrix": {"n_jobs": N_THREADS, "omp_threads": 1},   # tile pool: scales ~linearly
+        "eigen": {"n_jobs": 1, "omp_threads": N_THREADS},
     },
 )
 analysis.run(start=START, stop=STOP, step=STEP, compute_modes=MODE_FREQS, benchmark=True)

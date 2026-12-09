@@ -51,8 +51,12 @@ chain-major or carry per-chain `segid`s.
 
 `run-notebook-slurm.sh` runs the notebook with `jupyter nbconvert --execute`
 on a cluster node and writes it back in place with all outputs. Memory: the
-velocities and their spectra take $2 \times 3N \times n_\mathrm{frames} \times 8$
-bytes and the correlation matrix $n_\mathrm{corr} \times (3N)^2 \times 8$ bytes
-— about 30 GB for 1 512 beads, 200 000 frames and 100 bins. `PCNA_STOP`
-limits the frames, `PCNA_DT` sets the frame spacing, `PCNA_REMOVE_RIGID=1`
-turns on rigid-body removal.
+correlation matrix takes $n_\mathrm{corr} \times (3N)^2 \times 8$ bytes (16.5 GB
+for PCNA at 100 bins) and the velocities plus their spectra
+$2 \times 3N \times n_\mathrm{frames} \times 8$ bytes (72 GB for 1 000 000 frames,
+freed after the FFT); the script asks for 192 GB. Time is dominated by the
+correlation build, roughly 40 min per 50 000 frames on 8 threads and
+~4–5 h for the full trajectory on 32. `PCNA_STOP` limits the frames
+(`all` by default), `PCNA_THREADS` sets the threads (the Slurm allocation
+by default), `PCNA_DT` the frame spacing, `PCNA_REMOVE_RIGID=1` turns on
+rigid-body removal.

@@ -3,9 +3,9 @@
 #SBATCH --partition=public
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=128G
-#SBATCH --time=08:00:00
+#SBATCH --cpus-per-task=32
+#SBATCH --mem=192G
+#SBATCH --time=24:00:00
 #SBATCH --output=slurm_%j.out
 #SBATCH --error=slurm_%j.err
 
@@ -27,10 +27,14 @@ fi
 echo "working in $(pwd)"
 
 export PCNA_DATA="${PCNA_DATA:-input_data/MD-PCNA-CG}"
-export PCNA_STOP="${PCNA_STOP:-200000}"     # frames; ~30 GB for 1512 beads, 100 bins
+export PCNA_STOP="${PCNA_STOP:-all}"        # frames to use, or "all"; see the notebook for memory/time
+export PCNA_THREADS="${PCNA_THREADS:-$SLURM_CPUS_PER_TASK}"
 export PCNA_DT="${PCNA_DT:-0.02}"           # ps between frames in traj-cg.trr
 export PCNA_REMOVE_RIGID="${PCNA_REMOVE_RIGID:-0}"
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}"
+# the point-group library check in section 2 (optional):
+# export SYMMETRY_LIBRARY_PATH=/path/to/PoGroSym
+# export SYMMETRY_LIBRARY_DIR=$SYMMETRY_LIBRARY_PATH/05-PoGroSym/library
 
 jupyter nbconvert --to notebook --execute --inplace \
   --ExecutePreprocessor.timeout=-1 \
