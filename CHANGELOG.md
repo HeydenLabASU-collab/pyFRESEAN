@@ -19,6 +19,13 @@ The rules for this file:
 ## [Unreleased]
 
 ### Fixed
+- Coarse-grained residues keep the source residue number and chain.
+  Residue 3 stays 3 on the CG universe, in the ``.top`` ``resnr``, and
+  in a written PDB. Chain IDs and segment names are copied from the
+  source. Maps store the source's
+  ``resids``, ``segids``, and ``chain_ids``.
+  An older map without those keys still loads; its residue numbers are
+  ``resindex + 1``. (PR #29)
 - ``projection_standard_deviations`` divides each mode projection by
   the number of atoms. PLUMED normalizes the per-atom displacement
   weights so they sum to one, to match ``plumed driver`` calculation. 
