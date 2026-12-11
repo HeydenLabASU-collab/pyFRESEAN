@@ -59,12 +59,20 @@ UniverseSource = Union[
 
 @dataclass
 class CoarseGrainMap:
-    """Maps coarse-grained beads to atoms in a source atom group."""
+    """Maps coarse-grained beads to atoms in a source atom group.
+
+    ``resids``, ``segids``, and ``chain_ids`` are the source residue
+    number, segment name, and PDB chain ID of each bead. Beads from one
+    source residue share those values.
+    """
 
     bead_names: List[str]
     bead_masses: np.ndarray
     resindices: np.ndarray
+    resids: np.ndarray
     resnames: List[str]
+    segids: List[str]
+    chain_ids: List[str]
     bead_types: List[str]
     atom_indices: List[np.ndarray]
     n_constraints: float = 0.0
@@ -270,8 +278,11 @@ class CoarseGrain:
             "reference_frame": np.array(mapping.reference_frame),
             "bead_masses": mapping.bead_masses,
             "resindices": mapping.resindices,
+            "resids": np.asarray(mapping.resids, dtype=np.int32),
             "bead_names": np.array(mapping.bead_names, dtype=object),
             "resnames": np.array(mapping.resnames, dtype=object),
+            "segids": np.array(mapping.segids, dtype=object),
+            "chain_ids": np.array(mapping.chain_ids, dtype=object),
             "bead_types": np.array(mapping.bead_types, dtype=object),
             "n_beads": np.array(mapping.n_beads),
         }
@@ -291,6 +302,21 @@ class CoarseGrain:
             bead_names = list(archive["bead_names"])
             resnames = list(archive["resnames"])
             bead_types = list(archive["bead_types"])
+            resindices = np.asarray(archive["resindices"], dtype=np.int32)
+            # Maps written before residue identity was stored, numbered
+            # residues from 1 as resindex + 1 and had no chain.
+            if "resids" in archive.files:
+                resids = np.asarray(archive["resids"], dtype=np.int32)
+            else:
+                resids = resindices + 1
+            if "segids" in archive.files:
+                segids = [str(segid) for segid in archive["segids"]]
+            else:
+                segids = [""] * n_beads
+            if "chain_ids" in archive.files:
+                chain_ids = [str(chain_id) for chain_id in archive["chain_ids"]]
+            else:
+                chain_ids = [""] * n_beads
             atom_indices: List[np.ndarray] = []
             for bead_idx in range(n_beads):
                 atom_indices.append(
@@ -303,8 +329,11 @@ class CoarseGrain:
                 bead_masses=np.asarray(
                     archive["bead_masses"], dtype=np.float64
                 ),
-                resindices=np.asarray(archive["resindices"], dtype=np.int32),
+                resindices=resindices,
+                resids=resids,
                 resnames=resnames,
+                segids=segids,
+                chain_ids=chain_ids,
                 bead_types=bead_types,
                 atom_indices=atom_indices,
                 n_constraints=float(archive["n_constraints"]),
@@ -504,7 +533,10 @@ class CoarseGrain:
         bead_names: List[str] = []
         bead_masses: List[float] = []
         resindices: List[int] = []
+        resids: List[int] = []
         resnames: List[str] = []
+        segids: List[str] = []
+        chain_ids: List[str] = []
         bead_types: List[str] = []
         atom_indices: List[np.ndarray] = []
 
@@ -524,19 +556,30 @@ class CoarseGrain:
                 else:
                     side_idx.append(local_idx)
 
+            resid = int(residue.resid)
+            chain_id, segid = cls._source_chain_and_segid(residue)
+            resname = cls._strip(residue.resname)
+            resindex = int(residue.resindex)
+
             if back_idx:
                 bead_names.append("BACK")
                 bead_masses.append(float(np.sum(masses[back_idx])))
-                resindices.append(int(residue.resindex))
-                resnames.append(cls._strip(residue.resname))
+                resindices.append(resindex)
+                resids.append(resid)
+                resnames.append(resname)
+                segids.append(segid)
+                chain_ids.append(chain_id)
                 bead_types.append("BACK")
                 atom_indices.append(np.asarray(back_idx, dtype=np.int64))
 
             if side_idx:
                 bead_names.append("SIDE")
                 bead_masses.append(float(np.sum(masses[side_idx])))
-                resindices.append(int(residue.resindex))
-                resnames.append(cls._strip(residue.resname))
+                resindices.append(resindex)
+                resids.append(resid)
+                resnames.append(resname)
+                segids.append(segid)
+                chain_ids.append(chain_id)
                 bead_types.append("SIDE")
                 atom_indices.append(np.asarray(side_idx, dtype=np.int64))
 
@@ -547,7 +590,10 @@ class CoarseGrain:
             bead_names=bead_names,
             bead_masses=np.asarray(bead_masses, dtype=np.float64),
             resindices=np.asarray(resindices, dtype=np.int32),
+            resids=np.asarray(resids, dtype=np.int32),
             resnames=resnames,
+            segids=segids,
+            chain_ids=chain_ids,
             bead_types=bead_types,
             atom_indices=atom_indices,
             n_constraints=n_constraints,
@@ -561,6 +607,79 @@ class CoarseGrain:
     ) -> CoarseGrainMap:
         raise NotImplementedError(
             "Martini coarse-graining (method='martini') is not implemented yet."
+        )
+
+    @staticmethod
+    def _source_chain_and_segid(residue) -> Tuple[str, str]:
+        """Chain ID and segment name copied onto the coarse-grained residue.
+
+        Both are copied as MDAnalysis loaded them. A missing chain stays
+        blank. A missing segment name stays blank, and MDAnalysis's
+        ``SYSTEM`` segment is kept.
+        """
+        try:
+            raw = str(residue.atoms.chainIDs[0]).strip()
+        except AttributeError:
+            raw = ""
+        chain = raw if len(raw) == 1 and raw.isalnum() else ""
+        try:
+            segid = str(residue.segid).strip()
+        except AttributeError:
+            segid = ""
+        return chain, segid
+
+    @staticmethod
+    def _residue_layout(
+        mapping: CoarseGrainMap,
+    ) -> Tuple[np.ndarray, List[str], np.ndarray, List[str], List[str]]:
+        """Compact source residues in bead order.
+
+        ``resindex`` groups beads of one source residue. It is not a
+        residue number, and it is not assumed to start at 0, so a
+        selection does not invent empty leading residues.
+        """
+        first_bead: dict[int, int] = {}
+        for bead_idx, resindex in enumerate(mapping.resindices):
+            key = int(resindex)
+            if key not in first_bead:
+                first_bead[key] = bead_idx
+        order = list(first_bead)
+        row = {key: i for i, key in enumerate(order)}
+        atom_resindex = np.array(
+            [row[int(resindex)] for resindex in mapping.resindices],
+            dtype=np.int32,
+        )
+        resnames = [mapping.resnames[first_bead[key]] for key in order]
+        resids = np.array(
+            [int(mapping.resids[first_bead[key]]) for key in order],
+            dtype=np.int32,
+        )
+        segids = [str(mapping.segids[first_bead[key]]) for key in order]
+        chain_ids = [str(mapping.chain_ids[first_bead[key]]) for key in order]
+        return atom_resindex, resnames, resids, segids, chain_ids
+
+    @staticmethod
+    def _segment_index(
+        segids: List[str],
+    ) -> Tuple[int, np.ndarray, Optional[List[str]]]:
+        """Segment count, residue-to-segment index, and segment names.
+
+        All-blank segment names stay one unnamed segment.
+        """
+        if not any(segids):
+            return 1, np.zeros(len(segids), dtype=np.int32), None
+        lookup: dict[str, int] = {}
+        order: List[str] = []
+        residue_segindex: List[int] = []
+        for segid in segids:
+            if segid not in lookup:
+                lookup[segid] = len(order)
+                order.append(segid)
+            residue_segindex.append(lookup[segid])
+        return (
+            len(order),
+            np.asarray(residue_segindex, dtype=np.int32),
+            order,
         )
 
     def map_positions(self, positions: np.ndarray) -> np.ndarray:
@@ -582,25 +701,31 @@ class CoarseGrain:
         return self.map_positions(velocities)
 
     def _create_cg_universe(self, n_frames: int) -> mda.Universe:
-        """Build a new CG universe shell (topology + optional MemoryReader)."""
+        """Build a new CG universe shell (topology + optional MemoryReader).
+
+        Residue numbers, chain IDs, and segment names come from the source
+        residue. A source residue numbered 3 stays 3.
+        """
         mapping = self._ensure_mapping()
         n_beads = mapping.n_beads
-        n_residues = int(np.max(mapping.resindices)) + 1
-
-        residue_bead_counts = np.bincount(
-            mapping.resindices, minlength=n_residues
-        )
-        atom_resindex = np.repeat(
-            np.arange(n_residues, dtype=np.int32),
-            residue_bead_counts,
+        (
+            atom_resindex,
+            resnames,
+            resids,
+            segids,
+            chain_ids,
+        ) = self._residue_layout(mapping)
+        n_residues = len(resids)
+        n_segments, residue_segindex, segment_segids = self._segment_index(
+            segids
         )
 
         u = mda.Universe.empty(
             n_atoms=n_beads,
             n_residues=n_residues,
-            n_segments=1,
+            n_segments=n_segments,
             atom_resindex=atom_resindex,
-            residue_segindex=np.zeros(n_residues, dtype=np.int32),
+            residue_segindex=residue_segindex,
             trajectory=n_frames > 0,
             velocities=n_frames > 0,
             n_frames=max(n_frames, 1) if n_frames > 0 else 1,
@@ -612,14 +737,17 @@ class CoarseGrain:
 
         u.atoms.masses = mapping.bead_masses
         u.atoms.names = np.array(mapping.bead_names, dtype=object)
-        u.residues.resnames = np.array(
-            [
-                mapping.resnames[int(np.where(mapping.resindices == i)[0][0])]
-                for i in range(n_residues)
-            ],
-            dtype=object,
-        )
-        u.residues.resids = np.arange(1, n_residues + 1)
+        u.residues.resnames = np.array(resnames, dtype=object)
+        u.residues.resids = resids
+        if segment_segids is not None:
+            u.add_TopologyAttr("segids")
+            u.segments.segids = np.array(segment_segids, dtype=object)
+        if any(chain_ids):
+            u.add_TopologyAttr("chainIDs")
+            u.atoms.chainIDs = np.array(
+                [chain_ids[int(resindex)] for resindex in atom_resindex],
+                dtype=object,
+            )
 
         if n_frames > 0:
             positions = np.zeros((n_frames, n_beads, 3), dtype=np.float32)
@@ -708,7 +836,7 @@ class CoarseGrain:
             "; nr type resnr residue atom cgnr charge mass",
         ]
         for bead_idx in range(mapping.n_beads):
-            resnr = int(mapping.resindices[bead_idx]) + 1
+            resnr = int(mapping.resids[bead_idx])
             resname = mapping.resnames[bead_idx]
             atomname = mapping.bead_names[bead_idx]
             mass = float(mapping.bead_masses[bead_idx])

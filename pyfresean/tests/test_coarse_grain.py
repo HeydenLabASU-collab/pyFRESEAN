@@ -361,6 +361,129 @@ def test_cg_universe_shapes():
     np.testing.assert_allclose(u_cg.trajectory[0].positions, cg_bead_pos)
 
 
+def test_cg_universe_keeps_source_resids():
+    u = _make_protein_universe(n_frames=1)
+    u.residues.resids = [3, 4]
+    cg = CoarseGrain.from_atomgroup(u.atoms)
+    u_cg = cg.build_universe()
+
+    assert u_cg.residues.n_residues == 2
+    assert u_cg.residues.resnames.tolist() == ["ALA", "GLY"]
+    assert u_cg.residues.resids.tolist() == [3, 4]
+    assert cg.mapping.resids.tolist() == [3, 3, 4]
+
+
+def test_cg_of_later_residue_does_not_invent_leading_residues():
+    u = _make_protein_universe(n_frames=1)
+    u.residues.resids = [1, 3]
+    cg = CoarseGrain.from_atomgroup(u.residues[1].atoms)
+    u_cg = cg.build_universe()
+
+    assert u_cg.residues.n_residues == 1
+    assert u_cg.residues.resnames.tolist() == ["GLY"]
+    assert int(u_cg.residues.resids[0]) == 3
+
+
+def test_cg_keeps_chain_and_writes_source_resid(tmp_path):
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    names = ["N", "CA", "C", "O", "N", "CA", "C", "O", "CB"]
+    masses = [14.0, 12.0, 12.0, 16.0, 14.0, 12.0, 12.0, 16.0, 12.0]
+    u = mda.Universe.empty(
+        n_atoms=len(names),
+        n_residues=2,
+        n_segments=2,
+        atom_resindex=np.array([0, 0, 0, 0, 1, 1, 1, 1, 1], dtype=np.int32),
+        residue_segindex=np.array([0, 1], dtype=np.int32),
+        trajectory=True,
+        velocities=True,
+    )
+    u.add_TopologyAttr("names")
+    u.add_TopologyAttr("resnames")
+    u.add_TopologyAttr("resids")
+    u.add_TopologyAttr("masses")
+    u.add_TopologyAttr("segids")
+    u.add_TopologyAttr("chainIDs")
+    u.atoms.names = names
+    u.atoms.masses = masses
+    u.residues.resnames = ["GLY", "ALA"]
+    u.residues.resids = [3, 3]
+    u.segments.segids = ["A", "B"]
+    u.atoms.chainIDs = ["A", "A", "A", "A", "B", "B", "B", "B", "B"]
+    u.trajectory = MemoryReader(
+        np.zeros((1, len(names), 3), dtype=np.float32),
+        velocities=np.zeros((1, len(names), 3), dtype=np.float32),
+    )
+
+    cg = CoarseGrain.from_atomgroup(u.atoms)
+    u_cg = cg.build_universe()
+    assert u_cg.residues.resids.tolist() == [3, 3]
+    assert u_cg.residues.resnames.tolist() == ["GLY", "ALA"]
+    assert [str(segid) for segid in u_cg.segments.segids] == ["A", "B"]
+    assert [str(chain) for chain in u_cg.atoms.chainIDs] == ["A", "B", "B"]
+
+    top_path = tmp_path / "cg.top"
+    cg._write_top_file(u_cg, str(top_path))
+    atom_lines = [
+        line
+        for line in top_path.read_text().splitlines()
+        if " BACK " in line or " SIDE " in line
+    ]
+    assert [line.split()[2] for line in atom_lines] == ["3", "3", "3"]
+
+    pdb_path = tmp_path / "cg.pdb"
+    u_cg.atoms.write(str(pdb_path))
+    loaded = mda.Universe(str(pdb_path))
+    assert loaded.residues.resids.tolist() == [3, 3]
+    assert [str(chain) for chain in loaded.atoms.chainIDs] == ["A", "B", "B"]
+
+
+def test_cg_keeps_mdanalysis_system_segid():
+    u = _make_protein_universe(n_frames=1)
+    u.add_TopologyAttr("segids")
+    u.add_TopologyAttr("chainIDs")
+    u.segments.segids = ["SYSTEM"]
+    u.atoms.chainIDs = ["A"] * u.atoms.n_atoms
+
+    cg = CoarseGrain.from_atomgroup(u.atoms)
+    u_cg = cg.build_universe()
+    assert cg.mapping.segids == ["SYSTEM", "SYSTEM", "SYSTEM"]
+    assert [str(segid) for segid in u_cg.segments.segids] == ["SYSTEM"]
+    assert [str(chain) for chain in u_cg.atoms.chainIDs] == ["A", "A", "A"]
+
+
+def test_cg_leaves_missing_segid_blank():
+    u = _make_protein_universe(n_frames=1)
+    u.add_TopologyAttr("chainIDs")
+    u.atoms.chainIDs = ["A"] * u.atoms.n_atoms
+
+    cg = CoarseGrain.from_atomgroup(u.atoms)
+    u_cg = cg.build_universe()
+    assert cg.mapping.segids == ["", "", ""]
+    with pytest.raises(mda.exceptions.NoDataError):
+        _ = u_cg.segments.segids
+    assert [str(chain) for chain in u_cg.atoms.chainIDs] == ["A", "A", "A"]
+
+
+def test_old_cg_map_without_residue_identity_uses_resindex(tmp_path):
+    u = _make_protein_universe()
+    cg = CoarseGrain.from_atomgroup(u.atoms)
+    path = tmp_path / "cg_map.npz"
+    cg.save_mapping(path)
+    with np.load(path, allow_pickle=True) as archive:
+        data = {key: archive[key] for key in archive.files}
+    for key in ("resids", "segids", "chain_ids"):
+        del data[key]
+    old_path = tmp_path / "old_cg_map.npz"
+    np.savez_compressed(old_path, **data)
+
+    loaded, method = CoarseGrain.load_mapping(old_path)
+    assert method == "backbone-sidechain"
+    np.testing.assert_array_equal(loaded.resids, loaded.resindices + 1)
+    assert loaded.segids == [""] * loaded.n_beads
+    assert loaded.chain_ids == [""] * loaded.n_beads
+
+
 def test_cg_universe_writes_standard_files(tmp_path):
     u = _make_protein_universe(n_frames=2)
     cg = CoarseGrain.from_atomgroup(u.atoms)
