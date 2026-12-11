@@ -27,6 +27,10 @@ from pyfresean.benchmark_keys import (
     finalize_cg_benchmark,
     new_cg_benchmark_timings,
 )
+from pyfresean.coarsegrain.aa_temperature import (
+    AATemperature,
+    temperature_from_mv2,
+)
 from pyfresean.coarsegrain.parallel import (
     frame_mapping_chunk,
     frame_mapping_workers,
@@ -122,6 +126,8 @@ class CoarseGrain:
         self._memory_n_frames: int = 0
         self._reference_frame: int = 0
         self.benchmark: Optional[dict[str, float]] = None
+        # Per-frame source temperature, set by build_universe.
+        self.aa_temperature: Optional[AATemperature] = None
 
     def _ensure_mapping(
         self, timings: Optional[dict[str, float]] = None
@@ -340,6 +346,7 @@ class CoarseGrain:
         in_memory: bool = True,
         reference: int = 0,
         output_cg_map: Optional[str] = None,
+        output_aa_temperature: Optional[str] = None,
         benchmark: bool = False,
         parallel: Optional[Mapping[str, Mapping[str, int]]] = None,
     ) -> Tuple[CoarseGrain, mda.Universe]:
@@ -370,6 +377,9 @@ class CoarseGrain:
             Bead membership does not depend on coordinates.
         output_cg_map
             If set, write :attr:`CoarseGrain.mapping` to an ``.npz`` file.
+        output_aa_temperature
+            If set, write :attr:`CoarseGrain.aa_temperature` to an ``.npz``
+            file. Needs source velocities; raises ``ValueError`` otherwise.
         benchmark
             If ``True``, record wall times for the major coarse-graining phases
             on :attr:`CoarseGrain.benchmark`.
@@ -421,6 +431,7 @@ class CoarseGrain:
             output_cg_topology=output_cg_topology,
             in_memory=in_memory,
             output_cg_map=output_cg_map,
+            output_aa_temperature=output_aa_temperature,
             benchmark=benchmark,
             timings=timings,
             parallel=parallel,
@@ -556,8 +567,7 @@ class CoarseGrain:
         coords = np.asarray(positions)
         if coords.ndim != 2 or coords.shape[-1] != 3:
             raise ValueError(
-                "expected positions shape (n_atoms, 3), "
-                f"got {coords.shape}"
+                "expected positions shape (n_atoms, 3), " f"got {coords.shape}"
             )
         bead_indices, masses = self._bead_task_arrays()
         bead_pos, _velocities = map_bead_frames(
@@ -781,12 +791,17 @@ class CoarseGrain:
         yield from iter_selected_frames(trajectory, start, stop, step)
 
     def _iter_chunks(self, start, stop, step, frames, chunk: int):
-        """Read up to ``chunk`` frames and yield one stacked array."""
+        """Read up to ``chunk`` frames and yield one stacked array.
+
+        Each yield is ``(positions, velocities, dims, frame_ids)``, where
+        ``frame_ids`` holds the source trajectory index of every frame.
+        """
         trajectory = self.atomgroup.universe.trajectory
         atoms = self.atomgroup
         chunk_pos = None
         chunk_vel = None
         dims: list = []
+        ids: list = []
         filled = 0
         for _frame in self._iter_frames(start, stop, step, frames):
             coords = np.asarray(atoms.positions, dtype=np.float64)
@@ -805,24 +820,59 @@ class CoarseGrain:
                 if box is None
                 else np.asarray(box, dtype=np.float32).copy()
             )
+            ids.append(int(_frame))
             filled += 1
             if filled == chunk:
-                yield chunk_pos, chunk_vel, dims
+                yield (
+                    chunk_pos,
+                    chunk_vel,
+                    dims,
+                    np.asarray(ids, dtype=np.int64),
+                )
                 chunk_pos = None
                 chunk_vel = None
                 dims = []
+                ids = []
                 filled = 0
         if filled and chunk_pos is not None:
             velocities = (
                 None if chunk_vel is None else chunk_vel[:filled].copy()
             )
-            yield chunk_pos[:filled].copy(), velocities, dims
+            yield (
+                chunk_pos[:filled].copy(),
+                velocities,
+                dims,
+                np.asarray(ids, dtype=np.int64),
+            )
 
-    def _chunk_tasks(self, start, stop, step, frames, chunk: int):
+    def _chunk_tasks(
+        self,
+        start,
+        stop,
+        step,
+        frames,
+        chunk: int,
+        temp_record: Optional[list] = None,
+    ):
+        """Yield mapping tasks for each chunk of source frames.
+
+        When ``temp_record`` is a list, each chunk appends
+        ``(frame_ids, mv2)`` to it. ``mv2`` is the per-frame
+        ``sum_i m_i |v_i|**2`` over the source atoms, or ``None`` when
+        the source has no velocities. The generator runs in this
+        process, so the record is in frame order.
+        """
         bead_indices, masses = self._bead_task_arrays()
-        for positions, velocities, dimensions in self._iter_chunks(
+        for positions, velocities, dimensions, frame_ids in self._iter_chunks(
             start, stop, step, frames, chunk
         ):
+            if temp_record is not None:
+                mv2 = None
+                if velocities is not None:
+                    mv2 = np.sum(
+                        masses[None, :, None] * velocities**2, axis=(1, 2)
+                    )
+                temp_record.append((frame_ids, mv2))
             yield {
                 "positions": positions,
                 "velocities": velocities,
@@ -830,6 +880,25 @@ class CoarseGrain:
                 "bead_indices": bead_indices,
                 "masses": masses,
             }
+
+    def _store_aa_temperature(self, temp_record: list) -> None:
+        """Set :attr:`aa_temperature` from the per-chunk record of one build."""
+        if not temp_record or any(mv2 is None for _, mv2 in temp_record):
+            self.aa_temperature = None
+            return
+        frame_ids = np.concatenate([ids for ids, _ in temp_record])
+        mv2 = np.concatenate([values for _, values in temp_record])
+        mapping = self._ensure_mapping()
+        n_atoms = self.atomgroup.n_atoms
+        n_constraints = float(mapping.n_constraints)
+        self.aa_temperature = AATemperature(
+            temperatures=temperature_from_mv2(
+                mv2, 3.0 * n_atoms - n_constraints
+            ),
+            frame_ids=frame_ids,
+            n_atoms=n_atoms,
+            n_constraints=n_constraints,
+        )
 
     def _chunks_to_disk(
         self,
@@ -969,9 +1038,27 @@ class CoarseGrain:
     def _write_cg_outputs(
         self,
         output_cg_map: Optional[str] = None,
+        output_aa_temperature: Optional[str] = None,
     ) -> None:
         if output_cg_map is not None:
             self.save_mapping(output_cg_map)
+        if output_aa_temperature is not None:
+            if self.aa_temperature is None:
+                raise ValueError(
+                    "output_aa_temperature needs source velocities, but "
+                    "the source trajectory has none"
+                )
+            self.aa_temperature.save(output_aa_temperature)
+
+    def _finish_cg_outputs(
+        self,
+        output_cg_map: Optional[str],
+        output_aa_temperature: Optional[str],
+        temp_record: list,
+    ) -> None:
+        """Store the source temperature, then write the requested files."""
+        self._store_aa_temperature(temp_record)
+        self._write_cg_outputs(output_cg_map, output_aa_temperature)
 
     def _bead_task_arrays(self):
         mapping = self._ensure_mapping()
@@ -992,6 +1079,7 @@ class CoarseGrain:
         output_cg_topology: Optional[str] = None,
         in_memory: bool = True,
         output_cg_map: Optional[str] = None,
+        output_aa_temperature: Optional[str] = None,
         benchmark: bool = False,
         timings: Optional[dict[str, float]] = None,
         parallel: Optional[Mapping[str, Mapping[str, int]]] = None,
@@ -1019,7 +1107,10 @@ class CoarseGrain:
         self._ensure_mapping(timings=timings)
         n_proc = frame_mapping_workers(parallel)
         chunk = frame_mapping_chunk(parallel)
-        tasks = self._chunk_tasks(start, stop, step, frames, chunk)
+        temp_record: list = []
+        tasks = self._chunk_tasks(
+            start, stop, step, frames, chunk, temp_record=temp_record
+        )
 
         if not in_memory:
             if output_cg_trajectory is None or output_cg_topology is None:
@@ -1036,7 +1127,9 @@ class CoarseGrain:
             )
             if timings is not None:
                 t_write = time.perf_counter()
-            self._write_cg_outputs(output_cg_map)
+            self._finish_cg_outputs(
+                output_cg_map, output_aa_temperature, temp_record
+            )
             if timings is not None:
                 timings[BENCH_T_WRITE_OUTPUTS] += time.perf_counter() - t_write
                 self.benchmark = finalize_cg_benchmark(timings)
@@ -1051,7 +1144,9 @@ class CoarseGrain:
         if mapped is None:
             if timings is not None:
                 t_write = time.perf_counter()
-            self._write_cg_outputs(output_cg_map)
+            self._finish_cg_outputs(
+                output_cg_map, output_aa_temperature, temp_record
+            )
             if timings is not None:
                 timings[BENCH_T_WRITE_OUTPUTS] += time.perf_counter() - t_write
                 self.benchmark = finalize_cg_benchmark(timings)
@@ -1081,7 +1176,9 @@ class CoarseGrain:
             self.write_trajectory(
                 u, output_cg_trajectory, dimensions=dimensions_list
             )
-        self._write_cg_outputs(output_cg_map)
+        self._finish_cg_outputs(
+            output_cg_map, output_aa_temperature, temp_record
+        )
         if timings is not None:
             timings[BENCH_T_WRITE_OUTPUTS] += time.perf_counter() - t_write
             self.benchmark = finalize_cg_benchmark(timings)

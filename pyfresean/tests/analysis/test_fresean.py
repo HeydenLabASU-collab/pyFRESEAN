@@ -1,7 +1,13 @@
-import pytest
+import warnings
+
 import numpy as np
+import pytest
 
 from pyfresean.analysis.fresean import FRESEAN
+from pyfresean.coarsegrain.aa_temperature import (
+    GAS_CONSTANT_CODE_UNITS,
+    AATemperature,
+)
 from pyfresean.benchmark_keys import (
     BENCH_T_CORR_MATRIX,
     BENCH_T_VDOS,
@@ -460,3 +466,149 @@ class TestFRESEAN:
             rtol=1e-12,
             atol=1e-12,
         )
+
+    @staticmethod
+    def _source_temperature(n_frames, n_atoms, n_constraints=0.0):
+        return AATemperature(
+            temperatures=300.0 + np.arange(n_frames, dtype=np.float64),
+            frame_ids=np.arange(n_frames),
+            n_atoms=n_atoms,
+            n_constraints=n_constraints,
+        )
+
+    def test_without_source_temperature_n_dof_equals_elements(self, universe):
+        n_atoms = universe.atoms.n_atoms
+        analysis = FRESEAN(universe, n_corr=4, dt=0.004, n_constraints=0)
+        analysis.run(compute_modes=False)
+        assert analysis.results.n_dof == 3 * n_atoms
+
+    def test_n_dof_is_elements_minus_constraints(self, universe):
+        n_atoms = universe.atoms.n_atoms
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            analysis = FRESEAN(universe, n_corr=4, dt=0.004, n_constraints=3)
+        analysis.run(compute_modes=False)
+        assert analysis.results.n_dof == 3 * n_atoms - 3
+
+    def test_neither_source_temperature_nor_n_constraints_warns(self, universe):
+        n_atoms = universe.atoms.n_atoms
+        with pytest.warns(UserWarning, match="assuming 3N"):
+            analysis = FRESEAN(universe, n_corr=4, dt=0.004)
+        assert analysis.n_constraints == 0
+        analysis.run(compute_modes=False)
+        assert analysis.results.n_dof == 3 * n_atoms
+
+    def test_source_temperature_sets_average_and_effective_n_dof(
+        self, universe
+    ):
+        n_frames = len(universe.trajectory)
+        n_atoms = universe.atoms.n_atoms
+        series = self._source_temperature(n_frames, n_atoms, n_constraints=6.0)
+        analysis = FRESEAN(
+            universe, n_corr=4, dt=0.004, source_temperature=series
+        )
+        analysis.run(compute_modes=False)
+        res = analysis.results
+
+        t_aa = series.average(np.arange(n_frames))
+        assert series.n_dof == pytest.approx(3 * n_atoms - 6)
+        assert res.avg_temperature == pytest.approx(t_aa)
+        assert res.vdos_norm == pytest.approx(
+            4 * res.win_time[0] * GAS_CONSTANT_CODE_UNITS * t_aa
+        )
+
+        traces = res.vdos_total * res.vdos_norm
+        numerator = traces[0] + 2.0 * np.sum(traces[1:])
+        expected = numerator / (
+            (2 * 4 - 1) * res.win_time[0] * GAS_CONSTANT_CODE_UNITS * t_aa
+        )
+        assert res.n_dof == pytest.approx(expected)
+
+    def test_source_temperature_uses_frames_that_run_analyses(self, universe):
+        n_frames = len(universe.trajectory)
+        series = self._source_temperature(n_frames, universe.atoms.n_atoms)
+        analysis = FRESEAN(
+            universe, n_corr=4, dt=0.004, source_temperature=series
+        )
+        analysis.run(start=0, stop=12, step=2, compute_modes=False)
+        expected = series.average(np.arange(n_frames)[0:12:2])
+        assert analysis.results.avg_temperature == pytest.approx(expected)
+
+    def test_source_temperature_with_modes_runs(self, universe):
+        n_frames = len(universe.trajectory)
+        n_atoms = universe.atoms.n_atoms
+        analysis = FRESEAN(
+            universe,
+            n_corr=4,
+            dt=0.004,
+            source_temperature=self._source_temperature(n_frames, n_atoms),
+        )
+        analysis.run()
+        assert analysis.results.eigenvalues.shape == (4, n_atoms * 3)
+
+    def test_source_temperature_length_must_match_trajectory(self, universe):
+        n_frames = len(universe.trajectory)
+        series = AATemperature(
+            temperatures=np.full(n_frames - 1, 300.0),
+            frame_ids=np.arange(n_frames - 1),
+            n_atoms=universe.atoms.n_atoms,
+        )
+        with pytest.raises(ValueError, match="frames"):
+            FRESEAN(universe, n_corr=4, source_temperature=series)
+
+    def test_source_temperature_and_n_constraints_both_given_warns(
+        self, universe
+    ):
+        n_frames = len(universe.trajectory)
+        with pytest.warns(
+            UserWarning, match="overrides n_constraints and is used for VDOS"
+        ):
+            analysis = FRESEAN(
+                universe,
+                n_corr=4,
+                n_constraints=3,
+                source_temperature=self._source_temperature(
+                    n_frames, universe.atoms.n_atoms, n_constraints=6.0
+                ),
+            )
+        assert analysis.n_constraints == pytest.approx(6.0)
+
+    def test_source_temperature_alone_does_not_warn(self, universe):
+        n_frames = len(universe.trajectory)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            FRESEAN(
+                universe,
+                n_corr=4,
+                source_temperature=self._source_temperature(
+                    n_frames, universe.atoms.n_atoms
+                ),
+            )
+
+    def test_source_temperature_accepts_path(self, universe, tmp_path):
+        n_frames = len(universe.trajectory)
+        series = self._source_temperature(
+            n_frames, universe.atoms.n_atoms, n_constraints=6.0
+        )
+        path = tmp_path / "aa_temperature.npz"
+        series.save(path)
+        analysis = FRESEAN(
+            universe, n_corr=4, dt=0.004, source_temperature=str(path)
+        )
+        analysis.run(compute_modes=False)
+        expected = series.average(np.arange(n_frames))
+        assert analysis.results.avg_temperature == pytest.approx(expected)
+
+    def test_source_temperature_path_without_keys_raises(
+        self, universe, tmp_path
+    ):
+        path = tmp_path / "plain.npz"
+        np.savez(path, n_constraints=np.array(0.0))
+        with pytest.raises(
+            ValueError, match="not an all-atom temperature file"
+        ):
+            FRESEAN(universe, n_corr=4, source_temperature=str(path))
+
+    def test_source_temperature_wrong_type_raises(self, universe):
+        with pytest.raises(TypeError, match="source_temperature must be"):
+            FRESEAN(universe, n_corr=4, source_temperature=[300.0, 301.0])
