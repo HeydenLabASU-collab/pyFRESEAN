@@ -27,6 +27,25 @@ The rules for this file:
   now uses the corrected widths. (PR #27)
 
 ### Added
+- ``cg_universe`` stores the per-frame all-atom temperature of the
+  source selection on ``CoarseGrain.aa_temperature``
+  (``AATemperature``), ``T = sum m v**2 / ((3N - n_c) R)``.
+  ``output_aa_temperature`` writes that series to its own ``.npz``
+  file. ``cg_map.npz`` is unchanged. (PR #28)
+- ``FRESEAN`` accepts that object or file as ``source_temperature=``.
+  The source temperature sets the VDOS and correlation-matrix
+  normalization, and ``results.n_dof`` is the effective bead count.
+  Without it, ``results.n_dof`` is ``3N - n_constraints``.
+  ``n_constraints`` defaults to ``None``. Passing it with
+  ``source_temperature`` warns that the source temperature is used.
+  Passing neither warns that ``3N`` with ``n_constraints=0`` is
+  assumed. (PR #28)
+- Notebooks 02, 03, and 04 pass the all-atom temperature into the
+  coarse-grained FRESEAN run. (PR #28)
+
+### Changed
+- Example notebooks denote the VDOS by ``I(\\omega)`` instead of
+  ``g(\\omega)``, including per-mode ``I_k(\\omega)``. (PR #28)
 - ``cg_universe`` and ``build_universe`` take ``parallel`` with one phase,
   ``frame_mapping``. ``n_workers`` is the number of mapping processes
   (default 1). ``chunk`` is how many frames are read and mapped together

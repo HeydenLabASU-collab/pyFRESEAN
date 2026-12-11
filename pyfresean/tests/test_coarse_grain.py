@@ -5,7 +5,9 @@ import MDAnalysis as mda
 from pyfresean.coarsegrain import (
     CoarseGrain,
     SUPPORTED_CG_METHODS,
+    AATemperature,
 )
+from pyfresean.coarsegrain.aa_temperature import GAS_CONSTANT_CODE_UNITS
 from pyfresean.exceptions import MissingBeadMassWarning, TopologyFormatWarning
 from pyfresean.postprocess.spectral import cartesian_displacements
 
@@ -137,6 +139,83 @@ def test_from_atomgroup_builds_mapping_eagerly():
     cg = CoarseGrain.from_atomgroup(u.atoms)
     assert cg._mapping is not None
     assert cg.mapping.n_beads == 3
+
+
+def test_cg_universe_stores_aa_temperature():
+    u = _make_protein_universe(n_frames=2)
+    cg, _u_cg = CoarseGrain.cg_universe(aa=u, select="all", n_constraints=3.0)
+    series = cg.aa_temperature
+    assert series is not None
+    assert series.n_atoms == 9
+    assert series.n_constraints == 3.0
+    np.testing.assert_array_equal(series.frame_ids, [0, 1])
+
+    masses = np.asarray(u.atoms.masses, dtype=np.float64)
+    n_dof = 3 * 9 - 3.0
+    expected = []
+    for _ts in u.trajectory:
+        velocities = np.asarray(u.atoms.velocities, dtype=np.float64)
+        mv2 = np.sum(masses[:, None] * velocities**2)
+        expected.append(mv2 / (n_dof * GAS_CONSTANT_CODE_UNITS))
+    np.testing.assert_allclose(series.temperatures, expected, rtol=1e-6)
+
+
+def test_aa_temperature_saved_and_reloaded(tmp_path):
+    u = _make_protein_universe(n_frames=2)
+    path = tmp_path / "aa_temperature.npz"
+    cg, _u_cg = CoarseGrain.cg_universe(
+        aa=u,
+        select="all",
+        n_constraints=3.0,
+        output_aa_temperature=str(path),
+    )
+    loaded = AATemperature.load(path)
+    np.testing.assert_allclose(
+        loaded.temperatures, cg.aa_temperature.temperatures
+    )
+    np.testing.assert_array_equal(loaded.frame_ids, cg.aa_temperature.frame_ids)
+    assert loaded.n_atoms == 9
+    assert loaded.n_constraints == 3.0
+
+
+def test_cg_map_has_no_aa_temperature_keys(tmp_path):
+    u = _make_protein_universe(n_frames=2)
+    map_path = tmp_path / "cg_map.npz"
+    CoarseGrain.cg_universe(
+        aa=u,
+        select="all",
+        n_constraints=3.0,
+        output_cg_map=str(map_path),
+    )
+    with np.load(map_path) as archive:
+        assert "temperatures" not in archive.files
+        assert "frame_ids" not in archive.files
+    reloaded = CoarseGrain.from_cg_map(u.atoms, map_path)
+    assert reloaded.aa_temperature is None
+
+
+def test_aa_temperature_absent_without_source_velocities():
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    u = _make_protein_universe(n_frames=2)
+    positions = np.array(u.trajectory.coordinate_array, dtype=np.float32)
+    u.trajectory = MemoryReader(positions)
+    cg, _u_cg = CoarseGrain.cg_universe(aa=u, select="all")
+    assert cg.aa_temperature is None
+
+
+def test_output_aa_temperature_needs_source_velocities(tmp_path):
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    u = _make_protein_universe(n_frames=2)
+    positions = np.array(u.trajectory.coordinate_array, dtype=np.float32)
+    u.trajectory = MemoryReader(positions)
+    with pytest.raises(ValueError, match="needs source velocities"):
+        CoarseGrain.cg_universe(
+            aa=u,
+            select="all",
+            output_aa_temperature=str(tmp_path / "aa_temperature.npz"),
+        )
 
 
 def test_build_canonical_mapping_bead_counts():
@@ -556,9 +635,7 @@ def test_worker_chunk_grid_matches_serial(n_workers, chunk):
     _, serial = CoarseGrain.cg_universe(universe)
     _, mapped = CoarseGrain.cg_universe(
         universe,
-        parallel={
-            "frame_mapping": {"n_workers": n_workers, "chunk": chunk}
-        },
+        parallel={"frame_mapping": {"n_workers": n_workers, "chunk": chunk}},
     )
     assert len(mapped.trajectory) == 65
     _assert_same_trajectory(serial, mapped)

@@ -13,6 +13,7 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -41,6 +42,10 @@ from pyfresean.benchmark_keys import (
     finalize_fresean_benchmark,
     new_fresean_benchmark_timings,
 )
+from pyfresean.coarsegrain.aa_temperature import AATemperature
+
+# Gas constant in g/mol and Angstrom/ps, as in the trace temperature.
+_GAS_CONSTANT = 8.3145 * 0.1
 from pyfresean.parallel import (
     PhaseParallelism,
     blas_thread_context,
@@ -82,14 +87,27 @@ class FRESEAN(AnalysisBase):
     select: str
         Selection string for atoms to extract from the input Universe or
         AtomGroup
-    n_constraints: int
-        Number of constraints applied to atoms in the selection
+    n_constraints: int or None
+        Number of constraints applied to atoms in the selection. ``None``
+        (default) means not given. If ``source_temperature`` is also not
+        given, a warning is raised and ``0`` is assumed. Passing it together
+        with ``source_temperature`` warns that ``source_temperature``
+        overrides it for VDOS and correlation-matrix normalization.
     n_corr: int
         Number of correlation time frames
     dt: float
         Time step in the trajectory, in ps
     sigma: float
         Width of the Gaussian window function, in cm**-1
+    source_temperature: AATemperature, path, or None
+        Per-frame all-atom temperature of the source system that this
+        universe was coarse-grained from, for example ``cg.aa_temperature``
+        or the path of a file written with ``output_aa_temperature``.
+        When given, the VDOS normalization uses the source temperature
+        ``T_AA``, the mean over the analysed frames, and ``n_dof`` becomes
+        the effective count implied by the trace. The series must have one
+        value per frame of the universe's trajectory. ``None`` (default)
+        infers the temperature from the trace and uses ``n_constraints``.
     lag_symmetrization: "mirror" or "average"
         How to enforce time symmetry of the correlation function after the
         first inverse FFT. ``"mirror"`` (default) matches the FRESEAN_tutorial
@@ -144,10 +162,16 @@ class FRESEAN(AnalysisBase):
         ``compute_vdos=True``, and ``compute_modes=True`` (defaults), after
         one full run you get:
 
-        * ``freqs``, ``win_time``, ``n_dof`` — analysis grid and window
+        * ``freqs``, ``win_time`` — analysis grid and window
+        * ``n_dof`` — degrees of freedom behind the temperature. Without
+          ``source_temperature`` it is ``3 * n_elements - n_constraints``. With
+          ``source_temperature`` it is the effective count implied by the trace
+          and ``T_AA``; before the VDOS is computed it is ``3 * N - n_c`` of
+          the source
         * ``velocity_spectra`` — complex RFFT of mass-weighted velocities
         * ``corr_matrix``, ``corr_freqs`` — normalized ``(n_corr, n, n)``
-        * ``avg_temperature``, ``vdos_norm``
+        * ``avg_temperature`` — ``T_AA`` when ``source_temperature`` is given, otherwise
+          the temperature inferred from the trace; ``vdos_norm``
         * ``vdos_freqs``, ``vdos_total``
         * ``mode_freqs``, ``eigenvalues``, ``eigenvectors``
         * ``fresean_frame_key`` — frame selection tag for ``read_traj=False``
@@ -324,12 +348,13 @@ class FRESEAN(AnalysisBase):
         self,
         universe_or_atomgroup: Union["Universe", "AtomGroup"],
         select: str = "all",
-        n_constraints: int = 0,
+        n_constraints: Optional[int] = None,
         n_corr: int = 500,
         dt: float = 0.004,
         sigma: float = 10.0,
         lag_symmetrization: LagSymmetrization = "mirror",
         parallel: Optional[Mapping[str, Mapping[str, int]]] = None,
+        source_temperature: Optional[Union[AATemperature, str, Path]] = None,
         **kwargs,
     ):
         # the below line must be kept to initialize the AnalysisBase class!
@@ -342,7 +367,14 @@ class FRESEAN(AnalysisBase):
 
         self.universe = universe_or_atomgroup.universe
         self.atomgroup = universe_or_atomgroup.select_atoms(select)
-        self.n_constraints = n_constraints
+        self.source_temperature = self._resolve_source_temperature(
+            source_temperature, n_constraints, len(self.universe.trajectory)
+        )
+        # the constraint count actually used: the source's when given
+        if self.source_temperature is not None:
+            self.n_constraints = self.source_temperature.n_constraints
+        else:
+            self.n_constraints = 0 if n_constraints is None else n_constraints
         self.n_corr = n_corr
         self.dt = dt
         self.sigma = sigma
@@ -355,6 +387,7 @@ class FRESEAN(AnalysisBase):
         self._parallel = build_phase_parallelism(parallel)
         self.benchmark: Optional[dict[str, float]] = None
         self._run_plan: Optional[_FreseanRunPlan] = None
+        self._frame_selection: Optional[np.ndarray] = None
         self._mode_freqs_req: Optional[Sequence[float]] = None
         self._vdos_freqs_req: Optional[Sequence[float]] = None
 
@@ -388,6 +421,78 @@ class FRESEAN(AnalysisBase):
         return indices
 
     @staticmethod
+    def _resolve_source_temperature(
+        source_temperature: Optional[Union[AATemperature, str, Path]],
+        n_constraints: Optional[int],
+        n_frames: int,
+    ) -> Optional[AATemperature]:
+        """Return the source temperature series, or ``None`` when not given."""
+        if source_temperature is None:
+            if n_constraints is None:
+                warnings.warn(
+                    "neither source_temperature nor n_constraints was given; "
+                    "assuming 3N degrees of freedom with n_constraints=0",
+                    UserWarning,
+                    stacklevel=3,
+                )
+            return None
+        if isinstance(source_temperature, (str, Path)):
+            series = AATemperature.load(source_temperature)
+        elif isinstance(source_temperature, AATemperature):
+            series = source_temperature
+        else:
+            raise TypeError(
+                "source_temperature must be an AATemperature, a path to an "
+                "all-atom temperature .npz file, or None; got "
+                f"{type(source_temperature).__name__}"
+            )
+        if series.n_frames != n_frames:
+            raise ValueError(
+                f"source_temperature has {series.n_frames} frames but the "
+                f"coarse-grained trajectory has {n_frames}"
+            )
+        if n_constraints is not None:
+            warnings.warn(
+                "source_temperature overrides n_constraints and is used for "
+                "VDOS and correlation matrix normalization",
+                UserWarning,
+                stacklevel=3,
+            )
+        return series
+
+    @staticmethod
+    def _n_dof_from_traces(
+        traces: np.ndarray,
+        n_corr: int,
+        win_time: np.ndarray,
+        temperature: float,
+    ) -> float:
+        """Degrees of freedom that the trace implies at a known temperature.
+
+        Inverts :meth:`_avg_temperature_from_traces`, with
+        ``n_dof = (traces[0] + 2 * sum(traces[1:])) /
+        ((2 * n_corr - 1) * win_time[0] * k_B * T)``.
+        """
+        total = traces[0] + 2.0 * np.sum(traces[1:])
+        return float(
+            total
+            / ((2 * n_corr - 1) * win_time[0] * _GAS_CONSTANT * temperature)
+        )
+
+    def _selected_frame_indices(
+        self,
+        start: Optional[int],
+        stop: Optional[int],
+        step: Optional[int],
+        frames: Optional[Any],
+    ) -> np.ndarray:
+        """Trajectory frame indices that :meth:`run` analyses."""
+        if frames is not None:
+            return np.asarray(list(frames), dtype=np.intp)
+        n_total = len(self.universe.trajectory)
+        return np.arange(n_total, dtype=np.intp)[start:stop:step]
+
+    @staticmethod
     def _avg_temperature_from_traces(
         traces: np.ndarray,
         n_corr: int,
@@ -398,7 +503,7 @@ class FRESEAN(AnalysisBase):
             (traces[0] + 2.0 * np.sum(traces[1:]))
             / (2 * n_corr - 1)
             / win_time[0]
-            / (8.3145 * 0.1)
+            / _GAS_CONSTANT
             / n_dof
         )
 
@@ -692,7 +797,10 @@ class FRESEAN(AnalysisBase):
     def _init_run_metadata(self) -> None:
         n_elements = self.atomgroup.n_atoms * 3
         self._n_elements = n_elements
-        self._n_dof = n_elements - self.n_constraints
+        if self.source_temperature is None:
+            self._n_dof = n_elements - self.n_constraints
+        else:
+            self._n_dof = self.source_temperature.n_dof
         self._sqrt_masses = np.repeat(np.sqrt(self.atomgroup.masses), 3)
 
     def _init_results_arrays(self) -> None:
@@ -826,10 +934,19 @@ class FRESEAN(AnalysisBase):
                     traces = np.trace(corr_matrix, axis1=1, axis2=2)
                 else:
                     traces = np.sum(diag, axis=1)
-                avg_temp = self._avg_temperature_from_traces(
-                    traces, n_corr, win_time, self._n_dof
-                )
-                vdos_norm = n_corr * win_time[0] * (8.3145 * 0.1 * avg_temp)
+                if self.source_temperature is None:
+                    avg_temp = self._avg_temperature_from_traces(
+                        traces, n_corr, win_time, self._n_dof
+                    )
+                    n_dof_eff = self._n_dof
+                else:
+                    avg_temp = self.source_temperature.average(
+                        self._frame_selection
+                    )
+                    n_dof_eff = self._n_dof_from_traces(
+                        traces, n_corr, win_time, avg_temp
+                    )
+                vdos_norm = n_corr * win_time[0] * (_GAS_CONSTANT * avg_temp)
                 if vdos_norm > 0:
                     if built_full_corr:
                         corr_matrix /= vdos_norm
@@ -837,6 +954,7 @@ class FRESEAN(AnalysisBase):
                         diag /= vdos_norm
                 self.results.avg_temperature = avg_temp
                 self.results.vdos_norm = vdos_norm
+                self.results.n_dof = n_dof_eff
                 if plan.calc_vdos is True:
                     vidx = self._vdos_freq_idx
                     self.results.vdos_freqs = freqs[vidx]
@@ -964,6 +1082,11 @@ class FRESEAN(AnalysisBase):
         if compute_modes and not compute_corr_matrix:
             raise ValueError("compute_modes requires compute_corr_matrix=True")
         self._update_freq_indices()
+        self._frame_selection = (
+            None
+            if self.source_temperature is None
+            else self._selected_frame_indices(start, stop, step, frames)
+        )
 
         frame_key = self._frame_key(start, stop, step, frames)
         n_axes = self.atomgroup.n_atoms * 3
