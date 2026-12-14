@@ -162,10 +162,11 @@ def projection_standard_deviations(
     Displacements from ``reference`` are projected with the direction
     weights ``A_i = scale * u_i * sqrt(m_i)``. ``positions`` and
     ``reference`` are MDAnalysis coordinates in angstroms, already in
-    one aligned frame. PLUMED converts the displacements to nanometres
-    and normalizes each ``DIRECTION``, so these values match
-    ``plumed driver``. The protocol uses half of each value as
-    ``SIGMA``. ``scale`` must match the mode PDB.
+    one aligned frame. PLUMED converts the displacements to nanometres,
+    normalizes each ``DIRECTION``, and divides by the number of atoms
+    because the displacement weights are normalized to sum to one.
+    These values match ``plumed driver``. The protocol uses half of
+    each value as ``SIGMA``. ``scale`` must match the mode PDB.
     """
     frames = _position_frames(positions)
     if frames.shape[0] == 0:
@@ -185,10 +186,16 @@ def projection_standard_deviations(
     lengths = np.linalg.norm(directions, axis=(1, 2))
     if not np.all(np.isfinite(lengths)) or np.any(lengths == 0.0):
         raise ValueError("directions must be finite and nonzero")
-    projections = np.einsum(
-        "mai,fai->fm",
-        directions / lengths[:, None, None],
-        (frames - origin) * _ANGSTROM_TO_NM,
+    # PLUMED normalizes the per-atom displacement weights so they sum to
+    # one. Equal weights therefore make the collective variable the full
+    # dot product divided by the number of atoms.
+    projections = (
+        np.einsum(
+            "mai,fai->fm",
+            directions / lengths[:, None, None],
+            (frames - origin) * _ANGSTROM_TO_NM,
+        )
+        / n_atoms
     )
     if not np.all(np.isfinite(projections)):
         raise ValueError("projections must be finite")
