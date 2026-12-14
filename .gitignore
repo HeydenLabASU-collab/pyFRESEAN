@@ -116,6 +116,7 @@ examples/input_data/MD-PCNA-CG/*.mtop
 examples/input_data/MD-PCNA-CG/*.mmat
 examples/input_data/MD-PCNA-CG/*.pdb
 examples/input_data/MD-PCNA-CG/*.npy
+examples/input_data/MD-PCNA-CG/*.npz
 examples/input_data/MD-PCNA-CG/input/
 examples/input_data/MD-PCNA-CG/pointgroup/
 

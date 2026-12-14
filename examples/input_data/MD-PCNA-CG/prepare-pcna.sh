@@ -13,8 +13,15 @@ if [ ! -f "$PDB" ]; then
   exit 1
 fi
 
-# protein only, no DNA/ligands/waters from the crystal
-grep -E '^ATOM' "$PDB" > input/protein.pdb
+# PCNA only. 1AXC also holds three copies of a 22-residue p21 peptide (chains
+# B, D, F) and crystal waters; keep the three PCNA chains (A, C, E).
+PCNA_CHAINS=${PCNA_CHAINS:-ACE}
+awk -v keep="$PCNA_CHAINS" '$1 == "ATOM" && index(keep, substr($0, 22, 1))' "$PDB" > input/protein.pdb
+# The symmetry analysis needs three identical chains: same residues in each.
+awk '{c = substr($0, 22, 1); r = substr($0, 23, 5); if (!((c, r) in seen)) {seen[c, r] = 1; n[c]++}}
+     END {for (c in n) {printf "chain %s: %d residues\n", c, n[c]; if (first == "") first = n[c]; if (n[c] != first) bad = 1}
+          if (bad) {print "The chains have different residue counts (missing residues in the crystal)."
+                    print "Model the missing residues or trim all chains to the common set first."; exit 1}}' input/protein.pdb
 
 cd input
 # 1. topology (interactive force-field choice; pass -ff/-water to script it)

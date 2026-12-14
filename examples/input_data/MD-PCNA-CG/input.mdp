@@ -1,13 +1,17 @@
-; PCNA in solution, 303 K — NPT production (TRR with velocities); copied from MD-HEWL-303K
-; Based on imd-workshop-2025 input-streaming.mdp, without IMD streaming.
-; nstxout = nstvout = 5 with dt = 0.002 ps -> frame every 0.01 ps
+; PCNA in solution, 303 K: NPT production with IMDv3 streaming.
+; Based on imd-workshop-2025 input-streaming.mdp. Needs a GROMACS build with IMDv3
+; (see README.md); a stock GROMACS release rejects the IMD-version line.
+;
+; No trajectory is written. The protein (IMD-group) is streamed every IMD-nst steps
+; to make-cg.py, which coarse-grains it on the fly: IMD-nst = 10 with dt = 0.002 ps
+; gives one frame every 0.02 ps (DT in notebook 05).
 
 integrator              = md
 dt                      = 0.002
-nsteps                  = 50000000   ; 100 ns; use 50000 (100 ps) for a test
-nstxout                 = 5
-nstvout                 = 5
-nstfout                 = 0
+nsteps                  = 10000000   ; 20 ns = 1 000 001 frames; use 50000 (100 ps) for a test
+nstxout                 = 0          ; all-atom positions and velocities are streamed,
+nstvout                 = 0          ; not written: at this rate a .trr would be
+nstfout                 = 0          ; ~2.4 MB per frame for a 100 k atom system
 nstcalcenergy           = 100
 nstenergy               = 1000
 nstlog                  = 1000
@@ -40,3 +44,15 @@ continuation            = yes
 nstcomm                 = 100
 comm_mode               = linear
 comm_grps               = SOLU SOLV
+;
+; IMDv3 streaming: protein only, positions and velocities
+IMD-group               = SOLU
+IMD-version             = 3
+IMD-nst                 = 10
+IMD-time                = Yes
+IMD-coords              = Yes
+IMD-vels                = Yes
+IMD-forces              = No
+IMD-box                 = Yes
+IMD-unwrap              = Yes        ; keep every chain whole across the periodic boundary
+IMD-energies            = No

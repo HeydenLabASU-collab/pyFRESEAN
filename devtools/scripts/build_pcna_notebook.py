@@ -64,9 +64,15 @@ $\mathcal A[\tilde{\mathbf C}(\omega)]$, found block by block. For PCNA the ring
 motions live in $E$; its two partners $(a, b)$ are biased through the rotation-invariant
 $|z| = \sqrt{a^2 + b^2}$ so the three equivalent open states are treated alike.
 
-**Data.** The CG files are not in the repository; `input_data/MD-PCNA-CG/README.md` says
-how to generate or link them. `PCNA_DATA` and the other environment variables in the next
-cell let `run-notebook-slurm.sh` execute the notebook unattended.
+**Data.** The notebook reads a coarse-grained trajectory; it never needs an all-atom one.
+FRESEAN wants velocities every ~0.02 ps, which as an all-atom `.trr` would be about 120 GB
+per nanosecond for PCNA in water. `input_data/MD-PCNA-CG/run-slurm.sh` avoids that file:
+the running simulation streams the protein through IMDv3 and `make-cg.py` coarse-grains
+each frame as it arrives, so only the bead trajectory (36 GB for 20 ns) is written. The
+stream can be read only once, which is why it is turned into bead files first and analysed
+here afterwards. The CG files are not in the repository; `input_data/MD-PCNA-CG/README.md`
+says how to generate or link them. `PCNA_DATA` and the other environment variables in the
+next cell let `run-notebook-slurm.sh` execute the notebook unattended.
 """)
 
 # --------------------------------------------------------------------------- #
@@ -90,11 +96,14 @@ md(r"""
   full trajectory on 8 threads or ~4–5 h on 32 (`PCNA_THREADS`, default = the Slurm
   allocation).
 - **`N_CORR`, `DT`, `SIGMA`** — FRESEAN spectral parameters (match the lab's C-code run so
-  that the comparison at the end is like for like).
+  that the comparison at the end is like for like). `DT` is the time between frames; the
+  streamed bead trajectory does not store frame times, so it must equal `IMD-nst × dt` of
+  the simulation (10 × 0.002 ps = 0.02 ps with the supplied `input.mdp`).
 - **`MODE_FREQS`** — wavenumbers (cm$^{-1}$) at which modes are diagonalized; $\varepsilon$
   is computed at every bin regardless.
-- **`REMOVE_RIGID`** — `True` to subtract centre-of-mass translation and rotation per frame
-  in pyFRESEAN; `False` if the trajectory already has them removed.
+- **`REMOVE_RIGID`** — `True` (default) to subtract centre-of-mass translation and rotation
+  per frame in pyFRESEAN, as needed for beads streamed from a simulation; `False`
+  (`PCNA_REMOVE_RIGID=0`) if the trajectory already has them removed.
 """)
 code(r"""
 import os
@@ -144,7 +153,7 @@ SIGMA = 10.0       # cm^-1 Gaussian broadening
 N_CONSTRAINTS = 0  # solution-phase CG beads
 
 MODE_FREQS = [0.0, 10.0, 25.0, 50.0]   # cm^-1 at which to diagonalize
-REMOVE_RIGID = bool(int(os.environ.get("PCNA_REMOVE_RIGID", "0")))
+REMOVE_RIGID = bool(int(os.environ.get("PCNA_REMOVE_RIGID", "1")))
 MAX_FREQ_PLOT = 150.0
 
 # optional, for the cross-check at the end against the lab's existing analysis
@@ -166,8 +175,9 @@ md(r"""
 
 **Takeaway:** FRESEAN is mass-weighted, so bead masses must be supplied explicitly; the split into three chains is the only symmetry input the user makes.
 
-The CG files come from outside pyFRESEAN (the lab's FRESEAN C-code tool chain or
-`CoarseGrain.cg_universe`, see the README), so the bead masses are supplied explicitly.
+The CG files are written by `make-cg.py` from the simulation's IMDv3 stream (or come from
+the lab's FRESEAN C-code tool chain, see the README). The `.gro` reference carries no
+masses, so the bead masses are supplied explicitly.
 The small reader below handles the FRESEAN `.mtop` format; a `.npy` array or a `.tpr`
 with masses also works.
 """)
