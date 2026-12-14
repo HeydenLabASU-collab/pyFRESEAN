@@ -82,6 +82,13 @@ NFRAMES=$(( NSTEPS / IMD_NST + 1 ))
 PORT="${IMD_PORT:-$(( 20000 + ${SLURM_JOB_ID:-8888} % 20000 ))}"   # unique per job on a shared node
 echo "streaming on port $PORT, expecting $NFRAMES frames"
 
+# Logs left by an earlier run in output/ would satisfy the "is it listening yet"
+# test below before this mdrun has opened its port, so set them aside first.
+STAMP="$(date +%Y%m%d-%H%M%S)"
+for old in mdrun.log run.log; do
+  [ -e "$old" ] && mv "$old" "$old.$STAMP"
+done
+
 echo "mdrun..."
 "$GMX" mdrun -s run.tpr -deffnm run -v \
   -imdwait -imdport "$PORT" \
