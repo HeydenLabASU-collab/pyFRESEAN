@@ -1,0 +1,52 @@
+;
+;	File 'topol_prot.top' was generated
+;	By user: unknown (2727319)
+;	On host: sc066
+;	At date: Tue Sep  8 11:41:02 2026
+;
+;	This is a standalone topology file
+;
+;	Created by:
+;	              :-) GROMACS - gmx pdb2gmx, 2022.5-plumed_2.8.2 (-:
+;	
+;	Executable:   /scratch/mheyden1/software/gromacs-2022.5/bin/gmx_plumed
+;	Data prefix:  /scratch/mheyden1/software/gromacs-2022.5
+;	Working dir:  /scratch/ddrathod/PCNA-FRESEAN/PCNA-trimer-sym/00-prep
+;	Command line:
+;	  gmx_plumed pdb2gmx -f trimer.pdb -p topol_prot.top -o prot.gro
+;	Force field was read from the standard GROMACS share directory.
+;
+
+; Include forcefield parameters
+#include "amber99sb-ildn.ff/forcefield.itp"
+
+; Include chain topologies
+#include "topol_prot_Protein_chain_F.itp"
+#include "topol_prot_Protein_chain_G.itp"
+#include "topol_prot_Protein_chain_H.itp"
+
+; Include water topology
+#include "amber99sb-ildn.ff/tip3p.itp"
+
+#ifdef POSRES_WATER
+; Position restraint for each water oxygen
+[ position_restraints ]
+;  i funct       fcx        fcy        fcz
+   1    1       1000       1000       1000
+#endif
+
+; Include topology for ions
+#include "amber99sb-ildn.ff/ions.itp"
+
+[ system ]
+; Name
+Protein in water
+
+[ molecules ]
+; Compound        #mols
+Protein_chain_F     1
+Protein_chain_G     1
+Protein_chain_H     1
+SOL         22389
+NA               133
+CL               73

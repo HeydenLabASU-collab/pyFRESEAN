@@ -11,7 +11,7 @@ dt                      = 0.002
 nsteps                  = 10000000   ; 20 ns = 1 000 001 frames; use 50000 (100 ps) for a test
 nstxout                 = 0          ; all-atom positions and velocities are streamed,
 nstvout                 = 0          ; not written: at this rate a .trr would be
-nstfout                 = 0          ; ~2.4 MB per frame for a 100 k atom system
+nstfout                 = 0          ; ~1.9 MB per frame for this 80 k atom system
 nstcalcenergy           = 100
 nstenergy               = 1000
 nstlog                  = 1000

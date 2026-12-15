@@ -65,7 +65,7 @@ motions live in $E$; its two partners $(a, b)$ are biased through the rotation-i
 $|z| = \sqrt{a^2 + b^2}$ so the three equivalent open states are treated alike.
 
 **Data.** The notebook reads a coarse-grained trajectory; it never needs an all-atom one.
-FRESEAN wants velocities every ~0.02 ps, which as an all-atom `.trr` would be about 120 GB
+FRESEAN wants velocities every ~0.02 ps, which as an all-atom `.trr` would be about 95 GB
 per nanosecond for PCNA in water. `input_data/MD-PCNA-CG/run-slurm.sh` avoids that file:
 the running simulation streams the protein through IMDv3 and `make-cg.py` coarse-grains
 each frame as it arrives, so only the bead trajectory (36 GB for 20 ns) is written. The

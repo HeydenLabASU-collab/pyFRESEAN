@@ -34,12 +34,16 @@ PYTHON="${PYTHON:-python}"   # give the full path if activation is unreliable in
 # MDAnalysis cannot read .tpr files from the IMDv3 build (unsupported tpx version).
 TOPO_GMX="${TOPO_GMX:-$GMX}"
 IMD_GROUP="${IMD_GROUP:-SOLU}"
+N_CHAINS="${N_CHAINS:-3}"      # identical chains in the streamed group
+INPUT_DIR="${INPUT_DIR:-input}"   # start.gro, topol.top, index.ndx
 NTOMP="${NTOMP:-$(( ${SLURM_CPUS_PER_TASK:-12} - 2 ))}"   # two cores are left for make-cg.py
 
 # Under sbatch the script runs from Slurm's spool copy; work in the submission directory.
 cd "${SLURM_SUBMIT_DIR:-$(dirname "${BASH_SOURCE[0]}")}" || exit 1
 HERE="$(pwd)"
 [ -f input.mdp ] && [ -f make-cg.py ] || { echo "run this from examples/input_data/MD-PCNA-CG/"; exit 1; }
+INPUT_DIR="$(cd "$INPUT_DIR" && pwd)" || { echo "input directory not found"; exit 1; }
+for f in start.gro topol.top index.ndx; do [ -f "$INPUT_DIR/$f" ] || { echo "missing $INPUT_DIR/$f"; exit 1; }; done
 command -v "$GMX" >/dev/null || { echo "$GMX not found in PATH (set GMX, see the environment block)"; exit 1; }
 [ -e traj-cg.trr ] && { echo "traj-cg.trr already exists; move it aside first"; exit 1; }
 
@@ -49,9 +53,9 @@ echo "[$(date -Iseconds)] Job on $(hostname), gmx=$(command -v "$GMX")"
 
 echo "grompp..."
 "$GMX" grompp -f ../input.mdp \
-  -c ../input/start.gro \
-  -p ../input/topol.top \
-  -n ../input/index.ndx \
+  -c "$INPUT_DIR"/start.gro \
+  -p "$INPUT_DIR"/topol.top \
+  -n "$INPUT_DIR"/index.ndx \
   -o run.tpr -po mdout.mdp \
   -maxwarn 1 >& grompp.log || { tail -25 grompp.log; echo "grompp failed"; exit 1; }
 if grep -i "unknown left-hand" grompp.log | grep -qi imd; then
@@ -64,14 +68,14 @@ fi
 # Topology holding exactly the streamed atoms, in stream order, for make-cg.py.
 echo "client topology..."
 if [ "$TOPO_GMX" = "$GMX" ]; then
-  echo "$IMD_GROUP" | "$GMX" convert-tpr -s run.tpr -n ../input/index.ndx \
+  echo "$IMD_GROUP" | "$GMX" convert-tpr -s run.tpr -n "$INPUT_DIR"/index.ndx \
     -o topol_prot.tpr >& convert_tpr.log || { tail -15 convert_tpr.log; exit 1; }
 else
   grep -v -i '^[[:space:]]*IMD' ../input.mdp > topo.mdp   # that binary need not know IMDv3
-  "$TOPO_GMX" grompp -f topo.mdp -c ../input/start.gro -p ../input/topol.top \
-    -n ../input/index.ndx -o topo_full.tpr -po topo_mdout.mdp -maxwarn 1 >& topo_grompp.log \
+  "$TOPO_GMX" grompp -f topo.mdp -c "$INPUT_DIR"/start.gro -p "$INPUT_DIR"/topol.top \
+    -n "$INPUT_DIR"/index.ndx -o topo_full.tpr -po topo_mdout.mdp -maxwarn 1 >& topo_grompp.log \
     || { tail -25 topo_grompp.log; exit 1; }
-  echo "$IMD_GROUP" | "$TOPO_GMX" convert-tpr -s topo_full.tpr -n ../input/index.ndx \
+  echo "$IMD_GROUP" | "$TOPO_GMX" convert-tpr -s topo_full.tpr -n "$INPUT_DIR"/index.ndx \
     -o topol_prot.tpr >& convert_tpr.log || { tail -15 convert_tpr.log; exit 1; }
 fi
 
@@ -106,7 +110,7 @@ done
 echo "make-cg.py..."
 OMP_NUM_THREADS=2 "$PYTHON" "$HERE/make-cg.py" \
   --top topol_prot.tpr --traj "imd://localhost:$PORT" \
-  --out "$HERE" --expect-frames "$NFRAMES"
+  --out "$HERE" --expect-frames "$NFRAMES" --chains "$N_CHAINS"
 CG_RC=$?
 
 if [ "$CG_RC" -ne 0 ]; then

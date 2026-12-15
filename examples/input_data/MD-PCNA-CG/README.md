@@ -18,16 +18,22 @@ Optional, for the cross-check in section 8:
 | `pointgroup/basis.npz` | `basis.npz` written by the point-group backend's run script for the same system |
 
 None of these are in the repository (`*.trr`, `*.tpr`, `*.mmat`, `*.npz` and
-`*.gro` here are gitignored, as is `output/`). Two ways to get them:
+`*.gro` here are gitignored, as is `output/`). Ways to get them:
 
-## Route A — generate your own from the crystal structure, by streaming
+## Route A — stream it from the supplied system
 
 FRESEAN needs velocities every ~0.02 ps. Written to a `.trr`, that is about
-2.4 MB per frame for a 100 k atom system: 120 GB per nanosecond. This route
+1.9 MB per frame for this 80 k atom system: 95 GB per nanosecond. This route
 never writes it. The running simulation streams the protein's positions and
 velocities through a local port (IMDv3), and pyFRESEAN coarse-grains every
 frame as it arrives; only the bead trajectory reaches the disk (about 36 kB
 per frame for PCNA, 36 GB for the default 20 ns).
+
+`input/` holds the equilibrated all-atom system the notebook's results were
+generated from: the human PCNA trimer (three chains of 258 residues) in TIP3P
+water with Na⁺/Cl⁻, 79 586 atoms, amber99sb-ildn (read from the GROMACS share
+directory), with velocities in `start.gro` and the index groups `SOLU`
+(protein) and `SOLV` (water and ions).
 
 Requirements:
 
@@ -41,13 +47,7 @@ Requirements:
 
 Steps:
 
-1. **System.** Start from PDB 1AXC (human PCNA; `prepare-pcna.sh` keeps the
-   three PCNA chains A, C, E and drops the p21 peptides B, D, F). Prepare the
-   solvated, neutralized system with `prepare-pcna.sh` (pdb2gmx → editconf →
-   solvate → genion; CHARMM36m or your lab's force field), then minimize and
-   equilibrate. Expect ~100 k atoms. `input/start.gro` must hold velocities
-   and an intact trimer (the three chains in the same periodic image).
-2. **Streaming production.** Fill in the environment block at the top of
+1. **Streaming production.** Fill in the environment block at the top of
    `run-slurm.sh` and submit it from this directory. It runs `grompp`, builds
    a protein-only topology for the client, starts `mdrun` with `-imdwait`, and
    runs `make-cg.py` against `imd://localhost:<port>` on the same node.
@@ -55,17 +55,24 @@ Steps:
    `ref-cg.gro`, `traj-cg.trr`, `topol-cg.mtop` (chain-major order) and
    `cg-map.npz` (the atom-to-bead map, for `cg.backmap_modes`, see notebook 02).
    `input.mdp` streams every 10 steps (0.02 ps) for 20 ns, which gives the
-   1 000 001 frames the notebook's memory and time estimates assume; set
-   `nsteps = 50000` (100 ps) for a test that is enough to execute the notebook.
-3. **Check the log.** `make-cg.py` ends with the frame count, the beads per
-   chain, and a sanity check on the first 5 000 frames: the bead kinetic
-   temperature should be close to the thermostat's, and the largest one-frame
-   bead move well under 1 Å. A jump of several Å means a chain crossed the
-   periodic boundary separately from the others; such a trajectory cannot be
-   aligned and must not be used.
+   1 000 001 frames the notebook's memory and time estimates assume (about
+   2 h on one A100); set `nsteps = 50000` (100 ps) for a test that is enough
+   to execute the notebook.
+2. **Check the log.** `make-cg.py` reports the frame count, that the beads form
+   three identical chains, how many chains it moved between periodic images,
+   and a closing check: the bead kinetic temperature should be close to the
+   thermostat's, the largest one-frame bead move well under 1 Å, the radius of
+   gyration steady over the whole run, and all chains in contact. Any
+   `WARNING` there means the trajectory must not be used.
 
 Things to know:
 
+- **Periodic images.** GROMACS makes each chain whole (`IMD-unwrap`) but the
+  three chains are separate molecules and may sit in different periodic
+  images; in the supplied `start.gro` one of them does. Velocities do not
+  care, but alignment, rigid-body removal and the C₃ axis need the ring in one
+  piece, so `make-cg.py` moves the chains into one image on the first frame
+  and corrects later boundary crossings.
 - **A stream can be read once.** If the job stops, the simulation starts
   again from the beginning; size `--time` from a short test run.
 - **Rigid-body motion is still in the beads.** Leave `REMOVE_RIGID` on in the
@@ -85,6 +92,16 @@ tool chain), symlink or copy it under the names above and set `DT`,
 `REMOVE_RIGID` (`False`, or `PCNA_REMOVE_RIGID=0`, if rigid-body translation
 and rotation were removed already) and `COPIES_BY` in the notebook's first
 cell. The bead order must be chain-major or carry per-chain `segid`s.
+
+## Route C — build your own all-atom system (optional)
+
+`prepare-pcna.sh` builds a solvated, neutralized trimer from PDB 1AXC into
+`input-1axc/` (it keeps the PCNA chains A, C, E and drops the p21 peptides
+B, D, F). It is a starting point, not a tested pipeline: minimize and
+equilibrate it yourself, make sure the three chains have identical residues,
+then run `INPUT_DIR=input-1axc sbatch run-slurm.sh`. The bead count will
+differ from the supplied system, so the optional cross-checks at the end of
+the notebook do not apply.
 
 ## Executing the notebook unattended
 

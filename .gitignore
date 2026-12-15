@@ -117,7 +117,11 @@ examples/input_data/MD-PCNA-CG/*.mmat
 examples/input_data/MD-PCNA-CG/*.pdb
 examples/input_data/MD-PCNA-CG/*.npy
 examples/input_data/MD-PCNA-CG/*.npz
-examples/input_data/MD-PCNA-CG/input/
+examples/input_data/MD-PCNA-CG/input-1axc/
+examples/input_data/MD-PCNA-CG/slurm_*
+examples/input_data/MD-PCNA-CG/.*_offsets.*
+examples/input_data/MD-PCNA-CG/*-cg/
+examples/input_data/MD-PCNA-CG/*-output/
 examples/input_data/MD-PCNA-CG/pointgroup/
 
 # mypy
