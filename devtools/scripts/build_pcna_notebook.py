@@ -87,14 +87,15 @@ md(r"""
   chain B, then chain C) with the same internal order in each chain, or carry a per-chain
   `segid`; `COPIES_BY` selects which.
 - **`START` / `STOP` / `STEP`** — frame window (`PCNA_STOP=all` uses every frame). The
+  window is trimmed slightly at its end (well under 1 %) to a length with only small prime factors,
+  because the Fourier transforms are several times slower otherwise (see the next cell). The
   memory footprint is printed below: $3N \times n_\mathrm{frames} \times 8$ bytes for the
   velocities, the same again for their spectra, and $n_\mathrm{corr} \times (3N)^2 \times 8$
   bytes for the correlation matrix. With 1 512 beads and `N_CORR = 100` that is 16.5 GB for
   the matrix plus 72 GB for 1 000 000 frames (the velocities are freed after the FFT).
   Run time is dominated by the correlation build, $\propto (3N)^2\, n_\mathrm{frames} \log
-  n_\mathrm{frames}$: about 40 min per 50 000 frames on 8 threads for PCNA, ~15 h for the
-  full trajectory on 8 threads or ~4–5 h on 32 (`PCNA_THREADS`, default = the Slurm
-  allocation).
+  n_\mathrm{frames}$: about 40 min per 50 000 frames on 8 threads for PCNA, and about 13 h
+  for 1 000 000 frames on 32 (`PCNA_THREADS`, default = the Slurm allocation).
 - **`N_CORR`, `DT`, `SIGMA`** — FRESEAN spectral parameters (match the lab's C-code run so
   that the comparison at the end is like for like). `DT` is the time between frames; the
   streamed bead trajectory does not store frame times, so it must equal `IMD-nst × dt` of
@@ -215,12 +216,34 @@ else:
 if beads.masses.size != N or np.any(beads.masses <= 0):
     raise ValueError("masses must be positive and one per bead")
 
+def fft_friendly(n):
+    '''Largest length <= n whose only prime factors are 2, 3 and 5.'''
+    while n > 1:
+        m = n
+        for p in (2, 3, 5):
+            while m % p == 0:
+                m //= p
+        if m == 1:
+            break
+        n -= 1
+    return n
+
+
+# FRESEAN Fourier-transforms series of n_frames points once per pair of degrees of
+# freedom, and the cost of that depends strongly on the prime factors of n_frames.
+# A streamed run has one frame more than a round number (the frame at step 0):
+# 1 000 001 = 101 x 9901 makes the correlation build about 5x slower than 1 000 000.
+# So the window is trimmed at its end to the nearest FFT-friendly length.
 n_frames_total = len(u.trajectory)
-n_use = ((n_frames_total if STOP is None else min(STOP, n_frames_total)) - START) // STEP
+n_window = len(range(n_frames_total)[START:STOP:STEP])
+n_use = fft_friendly(n_window)
+STOP_USED = START + n_use * STEP
 dof = 3 * N
 mem_gb = (2 * dof * n_use * 8 + N_CORR * dof * dof * 8) / 1e9
 print(f"beads: {N}  (3N = {dof});  total mass {beads.masses.sum():.1f} u")
-print(f"frames: {n_frames_total} in file, using [{START}:{STOP}:{STEP}] -> {n_use}")
+print(f"frames: {n_frames_total} in file, window [{START}:{STOP}:{STEP}] -> {n_window}, using {n_use}")
+if n_use != n_window:
+    print(f"  ({n_window - n_use} trailing frame(s) dropped for an FFT-friendly length)")
 print(f"estimated peak memory for FRESEAN: ~{mem_gb:.1f} GB")
 
 if COPIES_BY == "segid":
@@ -353,7 +376,7 @@ analysis = FRESEAN(
         "eigen": {"n_jobs": 1, "omp_threads": N_THREADS},
     },
 )
-analysis.run(start=START, stop=STOP, step=STEP, compute_modes=MODE_FREQS, benchmark=True)
+analysis.run(start=START, stop=STOP_USED, step=STEP, compute_modes=MODE_FREQS, benchmark=True)
 
 res = analysis.results
 print(f"T = {res.avg_temperature:.1f} K")

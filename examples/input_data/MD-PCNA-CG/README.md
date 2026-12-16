@@ -112,7 +112,9 @@ for PCNA at 100 bins) and the velocities plus their spectra
 $2 \times 3N \times n_\mathrm{frames} \times 8$ bytes (72 GB for 1 000 000 frames,
 freed after the FFT); the script asks for 192 GB. Time is dominated by the
 correlation build, roughly 40 min per 50 000 frames on 8 threads and
-~4–5 h for the full trajectory on 32. `PCNA_STOP` limits the frames
+about 13 h for 1 000 000 frames on 32; the script asks for 36 h. The notebook
+trims the end of the trajectory slightly to get an FFT-friendly length: the 1 000 001 frames
+of a streamed run would take about five times longer than 1 000 000. `PCNA_STOP` limits the frames
 (`all` by default), `PCNA_THREADS` sets the threads (the Slurm allocation
 by default), `PCNA_DT` the frame spacing, `PCNA_REMOVE_RIGID=0` turns off
 rigid-body removal (for a trajectory that already has it removed).
