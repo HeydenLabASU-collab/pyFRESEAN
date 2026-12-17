@@ -85,6 +85,25 @@ Things to know:
 - **An all-atom trajectory you already have** can be coarse-grained with the
   same script: `python make-cg.py --top topol_prot.tpr --traj prot.trr`.
 
+### Without streaming (not recommended)
+
+If no IMDv3 build of GROMACS is available, the same files can be produced the
+conventional way, with any GROMACS:
+
+```bash
+STREAM=0 sbatch run-slurm.sh
+```
+
+This runs the same simulation, writes every atom's position and velocity
+every 10 steps to `output/run.trr`, extracts the protein with whole molecules
+(`trjconv -pbc mol`) to `output/prot.trr`, and coarse-grains that with the
+same `make-cg.py`. **The default 20 ns needs about 2.2 TB of scratch space**
+(1.9 TB for `run.trr`, 0.3 TB for `prot.trr`), against 36 GB for the streamed
+route. The script prints the sizes for the chosen run length and stops before
+the simulation if the disk cannot hold them; delete both files once the
+coarse-grained trajectory has been checked. For a test, set `nsteps = 50000`
+(100 ps, about 11 GB).
+
 ## Route B — an existing CG trajectory
 
 If you already have a CG PCNA trajectory (for example from the FRESEAN C-code

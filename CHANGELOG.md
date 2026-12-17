@@ -55,6 +55,15 @@ The rules for this file:
   symmetry-adapted modes, PLUMED |z| input, cross-checks against the
   library basis and the C-code matrix) with starter scripts in
   ``examples/input_data/MD-PCNA-CG/``. (PR #TBD)
+- Example notebook ``06_propeller-symmetry-adapted``: symmetry-adapted
+  FRESEAN on C₃ and C₆ harmonic toy molecules whose normal modes and
+  irreps are known analytically. The 1 ns trajectories ship in
+  ``examples/input_data/MD-propeller/`` with the scripts that
+  regenerate them. (PR #TBD)
+- ``STREAM=0`` in ``examples/input_data/MD-PCNA-CG/run-slurm.sh``
+  generates the PCNA data without IMDv3 streaming. It prints the disk
+  space needed (about 2.2 TB for the default 20 ns) and stops if the
+  disk cannot hold it. (PR #TBD)
 - Symmetry-adapted mode analysis (``pyfresean.symmetry``). ``FRESEAN(...,
   symmetry=basis)`` diagonalizes the group-averaged correlation
   matrix ``A[C(w)]`` block by block in the irreps of a point group

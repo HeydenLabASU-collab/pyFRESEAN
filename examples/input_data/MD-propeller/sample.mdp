@@ -1,0 +1,40 @@
+; Production run: no restraints (the restraints used during equilibration are off).
+; The molecule translates and tumbles freely, as a protein in solution does; the
+; notebook aligns every frame onto ref.gro before correlating.
+;
+; A 6- or 12-bead system writes a small trajectory, so positions and velocities go
+; straight to a .trr here; no streaming is needed (compare MD-PCNA-CG).
+integrator              = sd        ; Langevin (see equi.mdp); tau-t = 1 ps
+nsteps                  = 499990    ; ~1 ns; frames at steps 0, 10, ..., 499990 = 50 000 frames,
+                                    ; a round count that keeps the Fourier transforms fast
+dt                      = 0.002     ; 2 fs
+; Output control
+nstxout                 = 10        ; save coordinates every 20 fs
+nstvout                 = 10        ; save velocities every 20 fs
+nstenergy               = 500       ; save energies every 1 ps
+nstlog                  = 500       ; update log file every 1 ps
+; Center of mass (COM) motion
+comm-mode               = Linear    ; protocol default: remove COM translation only
+nstcomm                 = 100
+; Bond parameters
+continuation            = yes
+constraints             = none
+; Nonbonded settings
+cutoff-scheme           = Verlet
+nstlist                 = 10
+coulombtype             = Cut-off
+rcoulomb                = 1.0
+rvdw                    = 1.0
+DispCorr                = no
+; Temperature
+tcoupl                  = no
+tc-grps                 = System
+tau-t                   = 1.0
+ref-t                   = 300
+; Pressure coupling is off (vacuum)
+pcoupl                  = no
+refcoord_scaling        = com
+; Periodic boundary conditions
+pbc                     = xyz
+; Velocity generation
+gen_vel                 = no

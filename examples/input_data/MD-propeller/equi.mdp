@@ -1,0 +1,38 @@
+define                  = -DPOSRES  ; position restraints on during equilibration only
+; Run parameters
+integrator              = sd        ; Langevin dynamics = heat bath for a vacuum harmonic system
+                                    ; (Nose-Hoover is NOT ergodic on a small harmonic system)
+nsteps                  = 100000    ; 1.0 * 100000 = 100 ps
+dt                      = 0.001     ; 1 fs
+; Output control
+nstxout                 = 1000      ; save coordinates every 1 ps
+nstvout                 = 1000      ; save velocities every 1 ps
+nstenergy               = 1000      ; save energies every 1 ps
+nstlog                  = 1000      ; update log file every 1 ps
+; Center of mass (COM) motion
+comm-mode               = None      ; restrained: the COM mode is a real harmonic mode, do not remove it
+nstcomm                 = 100
+; Bond parameters
+continuation            = no
+constraints             = none      ; fully flexible harmonic model
+; Nonbonded settings (no non-bonded interactions or charges in these systems)
+cutoff-scheme           = Verlet
+nstlist                 = 10
+coulombtype             = Cut-off
+rcoulomb                = 1.0
+rvdw                    = 1.0
+DispCorr                = no
+; Temperature: sd integrator is the thermostat (tcoupl must be 'no' with sd)
+tcoupl                  = no
+tc-grps                 = System
+tau-t                   = 1.0       ; inverse friction (ps); Lorentzian linewidth ~5 cm^-1
+ref-t                   = 300
+; Pressure coupling is off (vacuum)
+pcoupl                  = no
+refcoord_scaling        = com
+; Periodic boundary conditions
+pbc                     = xyz
+; Velocity generation
+gen_vel                 = yes
+gen_temp                = 300
+gen_seed                = -1

@@ -110,6 +110,9 @@ examples/input_data/MD-HEWL-303K/input_data/output/
 examples/input_data/**/output/
 examples/input_data/**/*.trr
 examples/input_data/**/*.tpr
+# the propeller toy trajectories are small and ship with the repository
+!examples/input_data/MD-propeller/C*/traj.trr
+examples/input_data/MD-propeller/C*/work/
 # PCNA CG inputs for notebook 05 (generated or copied; never committed)
 examples/input_data/MD-PCNA-CG/*.gro
 examples/input_data/MD-PCNA-CG/*.mtop

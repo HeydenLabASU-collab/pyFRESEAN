@@ -1,0 +1,23 @@
+; Energy minimisation (the generated geometry is already the exact harmonic minimum,
+; so this converges immediately; kept so that the stages match a protein run)
+define              =  -DPOSRES
+integrator          =  steep
+nsteps              =  1000
+emtol               =  10
+emstep              =  0.01
+nstxout             =  50
+nstcomm             =  1
+nstcalcenergy       =  1
+
+cutoff-scheme       =  Verlet
+nstlist             =  10
+coulombtype         =  Cut-off   ; no charges in these systems
+rvdw                =  1.0
+rlist               =  1.0
+rcoulomb            =  1.0
+DispCorr            =  no
+pbc                 =  xyz
+
+Tcoupl              =  no
+Pcoupl              =  no
+gen_vel             =  no
