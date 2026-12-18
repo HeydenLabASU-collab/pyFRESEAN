@@ -64,32 +64,38 @@ See also the minimal notebooks in [`examples/`](examples/).
 
 ### Symmetry-adapted modes
 
-For a homo-oligomer with point-group symmetry, pass a symmetry-adapted
-basis and the eigen step block-diagonalizes the correlation matrix by
+For a homo-oligomer with point-group symmetry, pass `symmetry="C3"`
+and the copies, or pass a symmetry-adapted basis, and the eigen step
+block-diagonalizes the correlation matrix by
 irreducible representation (irrep). Each mode is labelled with its irrep,
-degenerate partners share eigenvalues, and `symmetry_epsilon` reports how
-far `C(ω)` is from exact symmetry at each frequency.
+degenerate partners share eigenvalues. `results.symmetry_epsilon` is
+ε(ω) on every correlation bin, and `results.vdos_irreps` splits the
+trace of that matrix across irreps.
 
 ```python
-from pyfresean import FRESEAN, cyclic_basis
-from pyfresean.postprocess import write_plumed_irrep_projection_input
+from pyfresean import FRESEAN
 
 # C3 trimer: three copies of the asymmetric unit, atoms listed in
 # matching order inside each copy; positions in the aligned frame
 sel = u.select_atoms("protein")
 copies = [sel.select_atoms(f"segid {s}") for s in ("A", "B", "C")]
-basis = cyclic_basis(sel, copies)           # S = R (T_3 ⊗ I), axis fitted
-print(basis.summary())
 
-analysis = FRESEAN(u, select="protein", n_corr=500, symmetry=basis)
+analysis = FRESEAN(
+    u, select="protein", n_corr=500,
+    symmetry="C3", copies=copies,
+)
+print(analysis.symmetry.summary())
 analysis.run(compute_modes=[0.0])
 res = analysis.results
 res.mode_irreps[0]        # "A" / "E" per mode
 res.mode_degenerate[0]    # 0 / 1 for the two partners of an E pair
-res.symmetry_epsilon[0]   # ε(ω=0)
+res.mode_irrep_rank[0]    # 0 = largest eigenvalue inside that irrep
+res.symmetry_epsilon      # ε(ω) on every correlation bin
 ```
 
-`cyclic_basis` covers `C_n`. Every other point group (`D_n`, `T`, `O`,
+`symmetry="C3"` builds the `C_n` basis inside `FRESEAN` and fits the axis.
+`cyclic_basis` is the same builder when the basis is needed before the run.
+Every other point group (`D_n`, `T`, `O`,
 `I`, …) comes from the point-group backend. That backend is currently
 [PoGroSym](https://github.com/HeydenLabASU-collab/PoGroSym):
 
