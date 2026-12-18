@@ -6,7 +6,14 @@ Unit and regression test for the pyfresean package.
 import sys
 
 import pyfresean
-from pyfresean import FRESEAN, Align, CoarseGrain, CoarseGrainMap, Unwrap
+from pyfresean import (
+    FRESEAN,
+    Align,
+    AssembleComplex,
+    CoarseGrain,
+    CoarseGrainMap,
+    Unwrap,
+)
 
 
 def test_pyfresean_imported():
@@ -23,6 +30,7 @@ def test_mdanalysis_logo_length(mdanalysis_logo_text):
 def test_public_exports():
     assert FRESEAN is not None
     assert Align is not None
+    assert AssembleComplex is not None
     assert Unwrap is not None
     assert CoarseGrain is not None
     assert CoarseGrainMap is not None

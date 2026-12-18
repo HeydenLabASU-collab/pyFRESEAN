@@ -18,11 +18,17 @@ from pyfresean.symmetry import (
     load_basis,
     symmetry_adapted_modes,
 )
-from pyfresean.transformations import Align, RemoveRigidVelocity, Unwrap
+from pyfresean.transformations import (
+    Align,
+    AssembleComplex,
+    RemoveRigidVelocity,
+    Unwrap,
+)
 
 __all__ = [
     "FRESEAN",
     "Align",
+    "AssembleComplex",
     "RemoveRigidVelocity",
     "Unwrap",
     "CoarseGrain",

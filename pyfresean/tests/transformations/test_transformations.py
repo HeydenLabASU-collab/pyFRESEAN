@@ -5,7 +5,13 @@ import pytest
 from MDAnalysis.analysis.align import rotation_matrix
 
 from pyfresean.exceptions import MissingBoxWarning, MissingVelocityWarning
-from pyfresean.transformations import Align, RemoveRigidVelocity, Unwrap
+from pyfresean.transformations import (
+    Align,
+    AssembleComplex,
+    RemoveRigidVelocity,
+    Unwrap,
+)
+from pyfresean.transformations.assemble import AssembleComplexWarning
 from pyfresean.tests.utils import make_Universe
 
 
@@ -185,6 +191,86 @@ def test_remove_rigid_velocity_warns_without_velocities():
 
     with pytest.warns(MissingVelocityWarning, match="no velocities"):
         transform(universe.trajectory[0])
+
+
+def _trimer_universe(shift_copy=None, n_frames=1):
+    """Three 4-atom copies in contact, optionally with one copy a box away."""
+    n_copies, n_per = 3, 4
+    n_atoms = n_copies * n_per
+    u = make_Universe(size=(n_atoms, n_copies, n_copies), n_frames=n_frames)
+    box = np.array([40.0, 40.0, 40.0, 90.0, 90.0, 90.0], dtype=np.float32)
+    base = np.array(
+        [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [2.0, 2.0, 0.0]],
+        dtype=np.float32,
+    )
+    offsets = np.array([[10.0, 10.0, 10.0], [14.0, 10.0, 10.0], [12.0, 14.0, 10.0]])
+    for frame in range(n_frames):
+        u.trajectory[frame]
+        pos = np.vstack([base + offsets[k] for k in range(n_copies)])
+        if shift_copy is not None:
+            start = shift_copy * n_per
+            pos[start:start + n_per, 0] += box[0]
+        u.atoms.positions = pos
+        u.trajectory.ts.dimensions = box
+    u.dimensions = box
+    u.trajectory[0]
+    return u
+
+
+def test_assemble_complex_joins_a_copy_from_another_image():
+    u = _trimer_universe(shift_copy=2)
+    before = u.atoms.positions.copy()
+    assemble = AssembleComplex(u.atoms, n_copies=3)
+    assemble(u.trajectory[0])
+
+    assert assemble.parallelizable is False
+    assert assemble.moved_at_start == 1
+    joined = u.atoms.positions
+    assert np.allclose(joined[:8], before[:8])
+    assert np.allclose(joined[8:], before[8:] - np.array([40.0, 0.0, 0.0]))
+    centres = joined.reshape(3, 4, 3).mean(axis=1)
+    assert np.max(np.linalg.norm(centres - centres[0], axis=1)) < 8.0
+
+
+def test_assemble_complex_corrects_a_later_box_jump():
+    u = _trimer_universe(n_frames=2)
+    assemble = AssembleComplex(u.atoms, n_copies=3)
+    u.trajectory.add_transformations(assemble)
+    first = u.trajectory[0].positions.copy()
+
+    u.trajectory[1]
+    jumped = u.atoms.positions.copy()
+    jumped[8:, 0] += 40.0
+    u.atoms.positions = jumped
+    assemble(u.trajectory.ts)
+
+    assert assemble.jumps == 1
+    assert np.allclose(u.atoms.positions[8:], first[8:])
+
+
+def test_assemble_complex_requires_equal_copies():
+    u = make_Universe(size=(10, 2, 2), n_frames=1)
+    with pytest.raises(ValueError, match="equal copies"):
+        AssembleComplex(u.atoms, n_copies=3)
+
+
+def test_assemble_complex_requires_a_box():
+    u = _trimer_universe()
+    u.trajectory.ts.dimensions = None
+    assemble = AssembleComplex(u.atoms, n_copies=3)
+    with pytest.raises(ValueError, match="box dimensions"):
+        assemble(u.trajectory.ts)
+
+
+def test_assemble_complex_warns_when_copies_never_touch():
+    u = _trimer_universe()
+    pos = u.atoms.positions.copy()
+    pos[4:8] += np.array([0.0, 20.0, 0.0])
+    pos[8:] += np.array([0.0, 0.0, 20.0])
+    u.atoms.positions = pos
+    assemble = AssembleComplex(u.atoms, n_copies=3, contact_cutoff=3.0)
+    with pytest.warns(AssembleComplexWarning, match="touches no other copy"):
+        assemble(u.trajectory[0])
 
 
 def test_add_transformations():
