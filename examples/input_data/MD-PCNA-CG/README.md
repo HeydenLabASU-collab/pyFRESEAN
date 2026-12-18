@@ -6,19 +6,12 @@ environment variable `PCNA_DATA`):
 
 | File | Contents |
 |------|----------|
-| `ref-cg.gro` | CG reference structure, **chain-major bead order** (all beads of chain A, then B, then C, same internal order per chain). This frame is the frame of the analysis: the C₃ axis is fitted to it and every trajectory frame is aligned onto it. |
+| `ref-cg.gro` | First CG frame, **chain-major bead order** (all beads of chain A, then B, then C, same internal order per chain). `make-cg.py` writes it as the companion of `topol-cg.top` and renames `topol-cg.gro` to this name. This frame is the frame of the analysis: the C₃ axis is fitted to it and every trajectory frame is aligned onto it. |
 | `traj-cg.trr` | CG trajectory **with velocities**, same bead order, frames every `DT` ps |
-| `topol-cg.mtop` | bead masses (FRESEAN `.mtop`); a `.npy` array or a `.tpr` with masses also works (set `MASSES` in the notebook) |
+| `topol-cg.top` | GROMACS topology written by pyFRESEAN. The `[ atoms ]` mass column is what the notebook loads. `cg-map.npz` holds the same bead masses. |
 
-Optional, for the cross-check in section 8:
-
-| File | Contents |
-|------|----------|
-| `matrix_cg.mmat` | FRESEAN C-code correlation matrix of the same CG trajectory |
-| `pointgroup/basis.npz` | `basis.npz` written by the point-group backend's run script for the same system |
-
-None of these are in the repository (`*.trr`, `*.tpr`, `*.mmat`, `*.npz` and
-`*.gro` here are gitignored, as is `output/`). Ways to get them:
+None of these are in the repository (`*.trr`, `*.tpr`, `*.top`, `*.npz`
+and `*.gro` here are gitignored, as is `output/`). Ways to get them:
 
 ## Route A — stream it from the supplied system
 
@@ -32,8 +25,8 @@ per frame for PCNA, 36 GB for the default 20 ns).
 `input/` holds the equilibrated all-atom system the notebook's results were
 generated from: the human PCNA trimer (three chains of 258 residues) in TIP3P
 water with Na⁺/Cl⁻, 79 586 atoms, amber99sb-ildn (read from the GROMACS share
-directory), with velocities in `start.gro` and the index groups `SOLU`
-(protein) and `SOLV` (water and ions).
+directory), with velocities in `start.gro`, the production MDP `input.mdp`,
+and the index groups `SOLU` (protein) and `SOLV` (water and ions).
 
 Requirements:
 
@@ -52,9 +45,9 @@ Steps:
    a protein-only topology for the client, starts `mdrun` with `-imdwait`, and
    runs `make-cg.py` against `imd://localhost:<port>` on the same node.
    `make-cg.py` maps residues to backbone and side-chain beads and writes
-   `ref-cg.gro`, `traj-cg.trr`, `topol-cg.mtop` (chain-major order) and
+   `ref-cg.gro`, `traj-cg.trr`, `topol-cg.top` (chain-major order) and
    `cg-map.npz` (the atom-to-bead map, for `cg.backmap_modes`, see notebook 02).
-   `input.mdp` streams every 10 steps (0.02 ps) for 20 ns, which gives the
+   `input/input.mdp` streams every 10 steps (0.02 ps) for 20 ns, which gives the
    1 000 001 frames the notebook's memory and time estimates assume (about
    2 h on one A100); set `nsteps = 50000` (100 ps) for a test that is enough
    to execute the notebook.
@@ -71,14 +64,14 @@ Things to know:
   three chains are separate molecules and may sit in different periodic
   images; in the supplied `start.gro` one of them does. Velocities do not
   care, but alignment, rigid-body removal and the C₃ axis need the ring in one
-  piece, so `make-cg.py` moves the chains into one image on the first frame
-  and corrects later boundary crossings.
+  piece, so `make-cg.py` runs `AssembleComplex` to move the chains into one
+  image on the first frame and to correct later boundary crossings.
 - **A stream can be read once.** If the job stops, the simulation starts
   again from the beginning; size `--time` from a short test run.
 - **Rigid-body motion is still in the beads.** Leave `REMOVE_RIGID` on in the
   notebook (the default).
 - **Frame times are not stored** in `traj-cg.trr`. The spacing is
-  `IMD-nst × dt` from `input.mdp`; the notebook takes it as `DT`.
+  `IMD-nst × dt` from `input/input.mdp`; the notebook takes it as `DT`.
 - **`TOPO_GMX`.** If MDAnalysis cannot read `.tpr` files written by the IMDv3
   build (unsupported tpx version), point `TOPO_GMX` at a GROMACS release; it
   is used only to write the client's protein topology.
@@ -97,7 +90,9 @@ STREAM=0 sbatch run-slurm.sh
 This runs the same simulation, writes every atom's position and velocity
 every 10 steps to `output/run.trr`, extracts the protein with whole molecules
 (`trjconv -pbc mol`) to `output/prot.trr`, and coarse-grains that with the
-same `make-cg.py`. **The default 20 ns needs about 2.2 TB of scratch space**
+same `make-cg.py`. If `output/run.tpr` and `output/run.trr` already exist,
+`postprocess-prot.sh` writes the same protein-only `topol_prot.tpr` and
+`prot.trr`. **The default 20 ns needs about 2.2 TB of scratch space**
 (1.9 TB for `run.trr`, 0.3 TB for `prot.trr`), against 36 GB for the streamed
 route. The script prints the sizes for the chosen run length and stops before
 the simulation if the disk cannot hold them; delete both files once the
@@ -119,8 +114,7 @@ cell. The bead order must be chain-major or carry per-chain `segid`s.
 B, D, F). It is a starting point, not a tested pipeline: minimize and
 equilibrate it yourself, make sure the three chains have identical residues,
 then run `INPUT_DIR=input-1axc sbatch run-slurm.sh`. The bead count will
-differ from the supplied system, so the optional cross-checks at the end of
-the notebook do not apply.
+differ from the supplied system.
 
 ## Executing the notebook unattended
 

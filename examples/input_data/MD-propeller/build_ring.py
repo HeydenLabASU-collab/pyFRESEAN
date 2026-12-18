@@ -30,6 +30,7 @@ Outputs (prefix given by --out):
     <out>_reference_modes.txt   harmonic reference spectrum with C_n irrep weights
 Requires numpy only.
 """
+
 import argparse
 import numpy as np
 
@@ -39,7 +40,10 @@ CM1 = 5.30884  # sqrt(kJ mol^-1 nm^-2 amu^-1) -> cm^-1
 def build_geometry(n, R1, R2, h, alpha):
     th = 2 * np.pi * np.arange(n) / n
     I = np.stack([R1 * np.cos(th), R1 * np.sin(th), np.zeros(n)], axis=1)
-    O = np.stack([R2 * np.cos(th + alpha), R2 * np.sin(th + alpha), np.full(n, h)], axis=1)
+    O = np.stack(
+        [R2 * np.cos(th + alpha), R2 * np.sin(th + alpha), np.full(n, h)],
+        axis=1,
+    )
     X = np.empty((2 * n, 3))
     X[0::2] = I
     X[1::2] = O
@@ -51,9 +55,15 @@ def build_bonds(n):
     Oi = lambda j: 2 * (j % n) + 1
     bonds = set()
     for j in range(n):
-        for a, b in [(Ii(j), Ii(j + 1)), (Oi(j), Oi(j + 1)), (Ii(j), Oi(j)),
-                     (Oi(j), Ii(j + 1)), (Oi(j), Ii(j - 1)),
-                     (Ii(j), Ii(j + 2)), (Oi(j), Oi(j + 2))]:   # 2nd-neighbour ring bonds: rigidity for n>3
+        for a, b in [
+            (Ii(j), Ii(j + 1)),
+            (Oi(j), Oi(j + 1)),
+            (Ii(j), Oi(j)),
+            (Oi(j), Ii(j + 1)),
+            (Oi(j), Ii(j - 1)),
+            (Ii(j), Ii(j + 2)),
+            (Oi(j), Oi(j + 2)),
+        ]:  # 2nd-neighbour ring bonds: rigidity for n>3
             if a != b:
                 bonds.add((min(a, b), max(a, b)))
     return sorted(bonds)
@@ -66,8 +76,8 @@ def hessian(X, bonds, k_bond, k_tether):
         u = X[b] - X[a]
         u /= np.linalg.norm(u)
         g = np.zeros(3 * N)
-        g[3 * a:3 * a + 3] = -u
-        g[3 * b:3 * b + 3] = u
+        g[3 * a : 3 * a + 3] = -u
+        g[3 * b : 3 * b + 3] = u
         K += k_bond * np.outer(g, g)
     K += k_tether * np.eye(3 * N)
     return K
@@ -82,7 +92,7 @@ def cn_operator(n, N):
         for off in (0, 1):
             a = 2 * j + off
             b = 2 * ((j + 1) % n) + off
-            D[3 * b:3 * b + 3, 3 * a:3 * a + 3] = R
+            D[3 * b : 3 * b + 3, 3 * a : 3 * a + 3] = R
     return D
 
 
@@ -104,7 +114,10 @@ def irrep_weights(n, D, V):
         powers.append(powers[-1] @ D)
     w = np.zeros((V.shape[1], n))
     for k in range(n):
-        P = sum(np.exp(-2j * np.pi * g * k / n) * powers[g] for g in range(n)) / n
+        P = (
+            sum(np.exp(-2j * np.pi * g * k / n) * powers[g] for g in range(n))
+            / n
+        )
         w[:, k] = np.linalg.norm(P @ V, axis=0) ** 2
     return w
 
@@ -125,7 +138,9 @@ def write_gro(fn, X, n, title, box):
             resnr = i // 2 + 1
             name = "IN" if i % 2 == 0 else "OUT"
             x, y, z = X[i] + box / 2
-            f.write(f"{resnr:5d}{'SUB':<5s}{name:>5s}{i + 1:5d}{x:8.3f}{y:8.3f}{z:8.3f}\n")
+            f.write(
+                f"{resnr:5d}{'SUB':<5s}{name:>5s}{i + 1:5d}{x:8.3f}{y:8.3f}{z:8.3f}\n"
+            )
         f.write(f"{box:10.5f}{box:10.5f}{box:10.5f}\n")
 
 
@@ -133,48 +148,83 @@ def write_top(fn, posre_fn, X, bonds, mass, k_bond, title):
     N = len(X)
     with open(fn, "w") as f:
         f.write("; " + title + "\n")
-        f.write("; Bead-spring system, no non-bonded interactions, no charges.\n\n")
-        f.write("[ defaults ]\n; nbfunc comb-rule gen-pairs fudgeLJ fudgeQQ\n1 2 no 1.0 1.0\n\n")
+        f.write(
+            "; Bead-spring system, no non-bonded interactions, no charges.\n\n"
+        )
+        f.write(
+            "[ defaults ]\n; nbfunc comb-rule gen-pairs fudgeLJ fudgeQQ\n1 2 no 1.0 1.0\n\n"
+        )
         f.write("[ atomtypes ]\n; name mass charge ptype sigma epsilon\n")
         f.write(f"BD {mass:.4f} 0.0000 A 0.0 0.0\n\n")
         f.write("[ moleculetype ]\n; name nrexcl\nRING 3\n\n")
         f.write("[ atoms ]\n; nr type resnr residue atom cgnr charge mass\n")
         for i in range(N):
             name = "IN" if i % 2 == 0 else "OUT"
-            f.write(f"{i + 1:5d} BD {i // 2 + 1:4d} SUB {name:>4s} {i + 1:4d} 0.0000 {mass:.4f}\n")
+            f.write(
+                f"{i + 1:5d} BD {i // 2 + 1:4d} SUB {name:>4s} {i + 1:4d} 0.0000 {mass:.4f}\n"
+            )
         f.write("\n[ bonds ]\n; i j funct b0(nm) kb(kJ/mol/nm^2)\n")
         for a, b in bonds:
             b0 = np.linalg.norm(X[b] - X[a])
             f.write(f"{a + 1:5d}{b + 1:5d} 1 {b0:.6f} {k_bond:.3f}\n")
-        f.write("\n#ifdef POSRES\n#include \"" + posre_fn + "\"\n#endif\n\n")
+        f.write('\n#ifdef POSRES\n#include "' + posre_fn + '"\n#endif\n\n')
         f.write(f"[ system ]\n{title}\n\n[ molecules ]\nRING 1\n")
 
 
 def write_posre(fn, N, k_tether):
     with open(fn, "w") as f:
-        f.write("[ position_restraints ]\n; i funct fcx fcy fcz  (kJ/mol/nm^2)\n")
+        f.write(
+            "[ position_restraints ]\n; i funct fcx fcy fcz  (kJ/mol/nm^2)\n"
+        )
         for i in range(N):
-            f.write(f"{i + 1:5d} 1 {k_tether:.3f} {k_tether:.3f} {k_tether:.3f}\n")
+            f.write(
+                f"{i + 1:5d} 1 {k_tether:.3f} {k_tether:.3f} {k_tether:.3f}\n"
+            )
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--n", type=int, required=True, help="number of subunits (C_n)")
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument(
+        "--n", type=int, required=True, help="number of subunits (C_n)"
+    )
     ap.add_argument("--out", default="ring", help="output file prefix")
-    ap.add_argument("--alpha-deg", type=float, default=None,
-                    help="outer-bead angular offset (deg); default 0.4*180/n (chiral)")
-    ap.add_argument("--achiral", action="store_true", help="alpha = 0 (C_nv control)")
+    ap.add_argument(
+        "--alpha-deg",
+        type=float,
+        default=None,
+        help="outer-bead angular offset (deg); default 0.4*180/n (chiral)",
+    )
+    ap.add_argument(
+        "--achiral", action="store_true", help="alpha = 0 (C_nv control)"
+    )
     ap.add_argument("--R1", type=float, default=0.30)
     ap.add_argument("--R2", type=float, default=0.50)
     ap.add_argument("--h", type=float, default=0.20)
     ap.add_argument("--k-bond", type=float, default=10000.0, help="kJ/mol/nm^2")
-    ap.add_argument("--k-restraint", dest="k_tether", metavar="K", type=float, default=2000.0,
-                    help="position-restraint stiffness for minimisation/equilibration, kJ/mol/nm^2 (POSRES)")
-    ap.add_argument("--mass", type=float, default=12.011, help="bead mass (amu)")
-    ap.add_argument("--mass-scale", type=float, default=1.0,
-                    help="multiply mass AND all force constants: spectrum unchanged, "
-                         "moment of inertia (tumbling time) scales with it")
-    ap.add_argument("--box", type=float, default=5.0, help="cubic box edge (nm)")
+    ap.add_argument(
+        "--k-restraint",
+        dest="k_tether",
+        metavar="K",
+        type=float,
+        default=2000.0,
+        help="position-restraint stiffness for minimisation/equilibration, kJ/mol/nm^2 (POSRES)",
+    )
+    ap.add_argument(
+        "--mass", type=float, default=12.011, help="bead mass (amu)"
+    )
+    ap.add_argument(
+        "--mass-scale",
+        type=float,
+        default=1.0,
+        help="multiply mass AND all force constants: spectrum unchanged, "
+        "moment of inertia (tumbling time) scales with it",
+    )
+    ap.add_argument(
+        "--box", type=float, default=5.0, help="cubic box edge (nm)"
+    )
     args = ap.parse_args()
 
     n = args.n
@@ -202,7 +252,7 @@ def main():
     write_posre(posre_fn, N, k_tether)
 
     # ---------------- reference harmonic spectrum ----------------
-    K = hessian(X, bonds, k_bond, 0.0) / mass          # mass-weighted, free
+    K = hessian(X, bonds, k_bond, 0.0) / mass  # mass-weighted, free
     D = cn_operator(n, N)
     comm = np.linalg.norm(D @ K - K @ D) / np.linalg.norm(K)
     lam, V = np.linalg.eigh(K)
@@ -217,26 +267,50 @@ def main():
 
     with open(f"{args.out}_reference_modes.txt", "w") as f:
         f.write(f"# {title}\n")
-        f.write(f"# N={N} beads, D={3 * N} DOF, mass={mass:.4f} amu, k_bond={k_bond:.1f}\n")
-        f.write(f"# ||[D(C_n),K]||/||K|| = {comm:.2e}   (must be ~0: structure is C_n symmetric)\n")
+        f.write(
+            f"# N={N} beads, D={3 * N} DOF, mass={mass:.4f} amu, k_bond={k_bond:.1f}\n"
+        )
+        f.write(
+            f"# ||[D(C_n),K]||/||K|| = {comm:.2e}   (must be ~0: structure is C_n symmetric)\n"
+        )
         f.write(f"# chiral: {chiral}\n")
-        f.write(f"# zero modes = {nzero}   (must be exactly 6: T+R only, structure is rigid)\n")
-        f.write("# Multiplicities expected from the regular representation: "
-                + ", ".join(f"{l}:{(2 if l.startswith('E') else 1) * (3 * N // n)}" for l in uniq)
-                + "   (E counted as 2 DOF per pair)\n")
-        f.write("#\n# mode  omega(cm^-1)  " + "  ".join(f"{l:>6s}" for l in uniq) + "   (irrep weights)\n")
+        f.write(
+            f"# zero modes = {nzero}   (must be exactly 6: T+R only, structure is rigid)\n"
+        )
+        f.write(
+            "# Multiplicities expected from the regular representation: "
+            + ", ".join(
+                f"{l}:{(2 if l.startswith('E') else 1) * (3 * N // n)}"
+                for l in uniq
+            )
+            + "   (E counted as 2 DOF per pair)\n"
+        )
+        f.write(
+            "#\n# mode  omega(cm^-1)  "
+            + "  ".join(f"{l:>6s}" for l in uniq)
+            + "   (irrep weights)\n"
+        )
         for i in range(3 * N):
             wl = {l: 0.0 for l in uniq}
             for k in range(n):
                 wl[labels[k]] += w[i, k]
-            f.write(f"{i + 1:5d}  {CM1 * np.sqrt(lam[i]):11.3f}  "
-                    + "  ".join(f"{wl[l]:6.3f}" for l in uniq) + "\n")
+            f.write(
+                f"{i + 1:5d}  {CM1 * np.sqrt(lam[i]):11.3f}  "
+                + "  ".join(f"{wl[l]:6.3f}" for l in uniq)
+                + "\n"
+            )
 
     print(title)
-    print(f"  wrote {args.out}.gro {args.out}.top {posre_fn} {args.out}_reference_modes.txt")
-    print(f"  commutator check {comm:.1e}, zero modes {nzero} (want 6), chiral={chiral}")
-    print(f"  spectrum: {CM1 * np.sqrt(lam[nzero]):.1f} .. {CM1 * np.sqrt(lam[-1]):.1f} cm^-1 "
-          f"(+ 6 zero modes); equilibration restraints k={k_tether:.0f} kJ/mol/nm^2")
+    print(
+        f"  wrote {args.out}.gro {args.out}.top {posre_fn} {args.out}_reference_modes.txt"
+    )
+    print(
+        f"  commutator check {comm:.1e}, zero modes {nzero} (want 6), chiral={chiral}"
+    )
+    print(
+        f"  spectrum: {CM1 * np.sqrt(lam[nzero]):.1f} .. {CM1 * np.sqrt(lam[-1]):.1f} cm^-1 "
+        f"(+ 6 zero modes); equilibration restraints k={k_tether:.0f} kJ/mol/nm^2"
+    )
     for l in uniq:
         tot = sum(w[:, k].sum() for k in range(n) if labels[k] == l)
         print(f"  total DOF in {l}: {tot:.3f}")

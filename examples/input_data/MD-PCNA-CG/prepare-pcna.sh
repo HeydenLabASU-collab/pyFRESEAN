@@ -33,11 +33,11 @@ gmx pdb2gmx -f protein.pdb -o protein.gro -p topol.top -i posre.itp -ignh \
 # 2. box, solvent, ions
 gmx editconf -f protein.gro -o box.gro -c -d 1.2 -bt dodecahedron
 gmx solvate -cp box.gro -o solv.gro -p topol.top
-gmx grompp -f ../ions.mdp -c solv.gro -p topol.top -o ions.tpr -maxwarn 1
+gmx grompp -f ../input/ions.mdp -c solv.gro -p topol.top -o ions.tpr -maxwarn 1
 echo SOL | gmx genion -s ions.tpr -o start.gro -p topol.top -neutral -conc 0.15
-# 3. index groups SOLU (protein) / SOLV (everything else) used by input.mdp
+# 3. index groups SOLU (protein) / SOLV (everything else) used by input/input.mdp
 gmx select -s start.gro -on index.ndx \
   -select '"SOLU" group Protein' '"SOLV" not group Protein'
 echo "Prepared $OUT/start.gro, $OUT/topol.top, $OUT/index.ndx."
-echo "Minimize and equilibrate (em/NVT/NPT) first; input.mdp assumes an equilibrated"
+echo "Minimize and equilibrate (em/NVT/NPT) first; input/input.mdp assumes an equilibrated"
 echo "start.gro with velocities. Then: INPUT_DIR=$OUT sbatch run-slurm.sh"

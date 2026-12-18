@@ -34,15 +34,15 @@ MDRUN=("$GMX" mdrun -ntmpi 1 -ntomp 1 -nb cpu)   # a handful of beads: one core,
 cat build.log
 
 # 2. Minimise and equilibrate (100 ps) with position restraints to the ideal geometry.
-"$GMX" grompp -f "$HERE/em.mdp" -c ring.gro -r ring.gro -p ring.top -o em.tpr -po em_out.mdp >& em_grompp.log \
+"$GMX" grompp -f "$HERE/input/em.mdp" -c ring.gro -r ring.gro -p ring.top -o em.tpr -po em_out.mdp >& em_grompp.log \
   || { tail -20 em_grompp.log; exit 1; }
 "${MDRUN[@]}" -deffnm em >& em_mdrun.log || { tail -20 em_mdrun.log; exit 1; }
-"$GMX" grompp -f "$HERE/equi.mdp" -c em.gro -r ring.gro -p ring.top -o equi.tpr -po equi_out.mdp >& equi_grompp.log \
+"$GMX" grompp -f "$HERE/input/equi.mdp" -c em.gro -r ring.gro -p ring.top -o equi.tpr -po equi_out.mdp >& equi_grompp.log \
   || { tail -20 equi_grompp.log; exit 1; }
 "${MDRUN[@]}" -deffnm equi >& equi_mdrun.log || { tail -20 equi_mdrun.log; exit 1; }
 
 # 3. Unrestrained production run; positions and velocities every 10 steps.
-"$GMX" grompp -f "$HERE/sample.mdp" -c equi.gro -p ring.top -o sample.tpr -po sample_out.mdp >& sample_grompp.log \
+"$GMX" grompp -f "$HERE/input/sample.mdp" -c equi.gro -p ring.top -o sample.tpr -po sample_out.mdp >& sample_grompp.log \
   || { tail -20 sample_grompp.log; exit 1; }
 "${MDRUN[@]}" -deffnm sample >& sample_mdrun.log || { tail -20 sample_mdrun.log; exit 1; }
 

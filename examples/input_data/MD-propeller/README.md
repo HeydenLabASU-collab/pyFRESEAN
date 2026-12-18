@@ -27,7 +27,7 @@ In this directory:
 | File | Role |
 |---|---|
 | `build_ring.py` | Builds the geometry, topology and analytic spectrum (numpy only) |
-| `em.mdp`, `equi.mdp`, `sample.mdp` | Minimization, 100 ps equilibration, 1 ns sampling |
+| `input/em.mdp`, `input/equi.mdp`, `input/sample.mdp` | Minimization, 100 ps equilibration, 1 ns sampling |
 | `run.sh` | Runs all of the above for one system |
 
 ## Regenerating the data
@@ -42,7 +42,7 @@ GMX=gmx_mpi PYTHON=python3 ./run.sh 3     # other binaries
 ```
 
 Intermediate files go to `C3/work/` and `C6/work/`, which git ignores.
-For a longer trajectory raise `nsteps` in `sample.mdp`; the file grows
+For a longer trajectory raise `nsteps` in `input/sample.mdp`; the file grows
 by 264 bytes per frame for C3 and 408 bytes per frame for C6.
 
 ## The model

@@ -115,7 +115,7 @@ examples/input_data/**/*.tpr
 examples/input_data/MD-propeller/C*/work/
 # PCNA CG inputs for notebook 05 (generated or copied; never committed)
 examples/input_data/MD-PCNA-CG/*.gro
-examples/input_data/MD-PCNA-CG/*.mtop
+examples/input_data/MD-PCNA-CG/*.top
 examples/input_data/MD-PCNA-CG/*.mmat
 examples/input_data/MD-PCNA-CG/*.pdb
 examples/input_data/MD-PCNA-CG/*.npy

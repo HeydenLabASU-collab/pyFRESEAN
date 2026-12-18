@@ -14,7 +14,7 @@
 # One job runs two processes on one node: gmx mdrun streams the protein every
 # IMD-nst steps through a local port, and make-cg.py receives the frames, maps
 # them to beads with pyFRESEAN, and writes ref-cg.gro, traj-cg.trr and
-# topol-cg.mtop here. No all-atom trajectory is written.
+# topol-cg.top here. No all-atom trajectory is written.
 #
 # Without an IMDv3 build: STREAM=0 sbatch run-slurm.sh runs a plain simulation
 # with any GROMACS, writes the all-atom trajectory (about 1.9 TB for the default
@@ -40,16 +40,16 @@ PYTHON="${PYTHON:-python}"   # give the full path if activation is unreliable in
 TOPO_GMX="${TOPO_GMX:-$GMX}"
 IMD_GROUP="${IMD_GROUP:-SOLU}"
 N_CHAINS="${N_CHAINS:-3}"      # identical chains in the streamed group
-INPUT_DIR="${INPUT_DIR:-input}"   # start.gro, topol.top, index.ndx
+INPUT_DIR="${INPUT_DIR:-input}"   # input.mdp, start.gro, topol.top, index.ndx
 STREAM="${STREAM:-1}"          # 0 = no streaming: write the all-atom .trr first (large, see below)
 NTOMP="${NTOMP:-$(( ${SLURM_CPUS_PER_TASK:-12} - 2 ))}"   # two cores are left for make-cg.py
 
 # Under sbatch the script runs from Slurm's spool copy; work in the submission directory.
 cd "${SLURM_SUBMIT_DIR:-$(dirname "${BASH_SOURCE[0]}")}" || exit 1
 HERE="$(pwd)"
-[ -f input.mdp ] && [ -f make-cg.py ] || { echo "run this from examples/input_data/MD-PCNA-CG/"; exit 1; }
+[ -f make-cg.py ] || { echo "run this from examples/input_data/MD-PCNA-CG/"; exit 1; }
 INPUT_DIR="$(cd "$INPUT_DIR" && pwd)" || { echo "input directory not found"; exit 1; }
-for f in start.gro topol.top index.ndx; do [ -f "$INPUT_DIR/$f" ] || { echo "missing $INPUT_DIR/$f"; exit 1; }; done
+for f in input.mdp start.gro topol.top index.ndx; do [ -f "$INPUT_DIR/$f" ] || { echo "missing $INPUT_DIR/$f"; exit 1; }; done
 command -v "$GMX" >/dev/null || { echo "$GMX not found in PATH (set GMX, see the environment block)"; exit 1; }
 [ -e traj-cg.trr ] && { echo "traj-cg.trr already exists; move it aside first"; exit 1; }
 
@@ -58,7 +58,7 @@ cd output   # grompp writes imdgroup.gro into the current directory
 echo "[$(date -Iseconds)] Job on $(hostname), gmx=$(command -v "$GMX")"
 
 # Frames to expect: one at step 0, then one every IMD-nst steps.
-mdp_value() { awk -F= -v k="$1" 'tolower($1) ~ "^[[:space:]]*"k"[[:space:]]*$" {sub(/;.*/, "", $2); gsub(/[[:space:]]/, "", $2); v=$2} END {print v}' ../input.mdp; }
+mdp_value() { awk -F= -v k="$1" 'tolower($1) ~ "^[[:space:]]*"k"[[:space:]]*$" {sub(/;.*/, "", $2); gsub(/[[:space:]]/, "", $2); v=$2} END {print v}' "$INPUT_DIR"/input.mdp; }
 NSTEPS="$(mdp_value nsteps)"; IMD_NST="$(mdp_value imd-nst)"
 NFRAMES=$(( NSTEPS / IMD_NST + 1 ))
 
@@ -92,7 +92,7 @@ if [ "$STREAM" = 0 ]; then
   done
 
   # same physics as input.mdp, minus the IMD block, plus trajectory output
-  grep -v -i -E '^[[:space:]]*(IMD|nstxout|nstvout)[-_a-z]*[[:space:]]*=' ../input.mdp > nostream.mdp
+  grep -v -i -E '^[[:space:]]*(IMD|nstxout|nstvout)[-_a-z]*[[:space:]]*=' "$INPUT_DIR"/input.mdp > nostream.mdp
   printf 'nstxout = %s\nnstvout = %s\n' "$IMD_NST" "$IMD_NST" >> nostream.mdp
 
   echo "grompp..."
@@ -113,13 +113,13 @@ if [ "$STREAM" = 0 ]; then
   echo "make-cg.py (reading output/prot.trr)..."
   "$PYTHON" "$HERE/make-cg.py" --top topol_prot.tpr --traj prot.trr \
     --out "$HERE" --expect-frames "$NFRAMES" --chains "$N_CHAINS" || { echo "make-cg.py failed"; exit 1; }
-  echo "[$(date -Iseconds)] Done. Coarse-grained files: $HERE/{ref-cg.gro,traj-cg.trr,topol-cg.mtop}"
+  echo "[$(date -Iseconds)] Done. Coarse-grained files: $HERE/{ref-cg.gro,traj-cg.trr,topol-cg.top,cg-map.npz}"
   echo "output/run.trr and output/prot.trr are no longer needed once the check above looks right."
   exit 0
 fi
 
 echo "grompp..."
-"$GMX" grompp -f ../input.mdp \
+"$GMX" grompp -f "$INPUT_DIR"/input.mdp \
   -c "$INPUT_DIR"/start.gro \
   -p "$INPUT_DIR"/topol.top \
   -n "$INPUT_DIR"/index.ndx \
@@ -138,7 +138,7 @@ if [ "$TOPO_GMX" = "$GMX" ]; then
   echo "$IMD_GROUP" | "$GMX" convert-tpr -s run.tpr -n "$INPUT_DIR"/index.ndx \
     -o topol_prot.tpr >& convert_tpr.log || { tail -15 convert_tpr.log; exit 1; }
 else
-  grep -v -i '^[[:space:]]*IMD' ../input.mdp > topo.mdp   # that binary need not know IMDv3
+  grep -v -i '^[[:space:]]*IMD' "$INPUT_DIR"/input.mdp > topo.mdp   # that binary need not know IMDv3
   "$TOPO_GMX" grompp -f topo.mdp -c "$INPUT_DIR"/start.gro -p "$INPUT_DIR"/topol.top \
     -n "$INPUT_DIR"/index.ndx -o topo_full.tpr -po topo_mdout.mdp -maxwarn 1 >& topo_grompp.log \
     || { tail -25 topo_grompp.log; exit 1; }
@@ -184,4 +184,4 @@ wait "$MD_PID"; MD_RC=$?
 grep -s "Performance:" run.log
 echo "[$(date -Iseconds)] mdrun exit $MD_RC, make-cg.py exit $CG_RC"
 [ "$CG_RC" -eq 0 ] && [ "$MD_RC" -eq 0 ] || exit 1
-echo "Done. Coarse-grained files: $HERE/{ref-cg.gro,traj-cg.trr,topol-cg.mtop}"
+echo "Done. Coarse-grained files: $HERE/{ref-cg.gro,traj-cg.trr,topol-cg.top,cg-map.npz}"

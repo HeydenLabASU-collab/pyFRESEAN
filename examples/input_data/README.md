@@ -6,8 +6,8 @@ Trajectory and reference files for the example notebooks.
 |------|----------|
 | `MD-alanine-dipeptide-300K/` | Gas-phase ala dipeptide `topol.tpr` / `traj.trr` / `min.xyz` (notebook 01; downloaded by the notebook if missing) |
 | `MD-HEWL-303K/` | HEWL solution MD inputs and scripts (`run-slurm.sh`, `postprocess-prot.sh`, `1hel.pdb`, `input/`) |
-| `MD-PCNA-CG/` | PCNA trimer: scripts to build a CG trajectory from PDB 1AXC (`prepare-pcna.sh`, `run-slurm.sh`, `postprocess-prot.sh`, `make-cg.py`) or to use an existing one, and `run-notebook-slurm.sh` for notebook 05 |
-| `MD-propeller/` | C₃ and C₆ propeller toy systems for notebook 06: committed 1 ns trajectories (`C3/`, `C6/`), the generator `build_ring.py` and `run.sh` to regenerate them with plain GROMACS |
+| `MD-PCNA-CG/` | PCNA trimer: scripts to build a CG trajectory from PDB 1AXC (`prepare-pcna.sh`, `run-slurm.sh`, `postprocess-prot.sh`, `make-cg.py`) or to use an existing one, `input/` with the equilibrated system, and `run-notebook-slurm.sh` for notebook 05 |
+| `MD-propeller/` | C₃ and C₆ propeller toy systems for notebook 06: committed 1 ns trajectories (`C3/`, `C6/`), `input/` MDP files, the generator `build_ring.py` and `run.sh` to regenerate them with plain GROMACS |
 
 ## Trajectory files
 
@@ -25,7 +25,7 @@ Run the notebook — it downloads missing `topol.tpr` / `traj.trr` from Dropbox 
 
 ### PCNA (notebook 05)
 
-See [`MD-PCNA-CG/README.md`](MD-PCNA-CG/README.md): `ref-cg.gro`, `traj-cg.trr` and `topol-cg.mtop` in chain-major bead order, either generated with the scripts there or copied from an existing CG run; none of them is committed.
+See [`MD-PCNA-CG/README.md`](MD-PCNA-CG/README.md): `ref-cg.gro`, `traj-cg.trr` and `topol-cg.top` in chain-major bead order, either generated with the scripts there or copied from an existing CG run; none of them is committed.
 
 ### Propellers (notebook 06)
 
