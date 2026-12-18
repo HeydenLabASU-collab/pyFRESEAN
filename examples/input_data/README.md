@@ -25,7 +25,7 @@ Run the notebook — it downloads missing `topol.tpr` / `traj.trr` from Dropbox 
 
 ### PCNA (notebook 05)
 
-See [`MD-PCNA-CG/README.md`](MD-PCNA-CG/README.md): `ref-cg.gro`, `traj-cg.trr` and `topol-cg.top` in chain-major bead order, either generated with the scripts there or copied from an existing CG run; none of them is committed.
+See [`MD-PCNA-CG/README.md`](MD-PCNA-CG/README.md): `ref-cg.gro`, `traj-cg.trr`, `topol-cg.top` and `cg-map.npz` in chain-major bead order, plus `output/topol_prot.tpr` and `output/imdgroup.gro` for backmapping
 
 ### Propellers (notebook 06)
 

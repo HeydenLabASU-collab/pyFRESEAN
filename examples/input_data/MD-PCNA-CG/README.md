@@ -1,7 +1,7 @@
 # PCNA coarse-grained input for notebook 05
 
 [`../../05_CG-pcna-symmetry-adapted.ipynb`](../../05_CG-pcna-symmetry-adapted.ipynb)
-expects three files in this directory (or in the directory named by the
+expects these files in this directory (or in the directory named by the
 environment variable `PCNA_DATA`):
 
 | File | Contents |
@@ -9,6 +9,9 @@ environment variable `PCNA_DATA`):
 | `ref-cg.gro` | First CG frame, **chain-major bead order** (all beads of chain A, then B, then C, same internal order per chain). `make-cg.py` writes it as the companion of `topol-cg.top` and renames `topol-cg.gro` to this name. This frame is the frame of the analysis: the C₃ axis is fitted to it and every trajectory frame is aligned onto it. |
 | `traj-cg.trr` | CG trajectory **with velocities**, same bead order, frames every `DT` ps |
 | `topol-cg.top` | GROMACS topology written by pyFRESEAN. The `[ atoms ]` mass column is what the notebook loads. `cg-map.npz` holds the same bead masses. |
+| `cg-map.npz` | Atom-to-bead map written by `make-cg.py`. The notebook uses it to backmap CG modes onto the protein. |
+| `output/topol_prot.tpr` | Protein-only all-atom topology passed to `make-cg.py`. The notebook reads the atom masses from it. |
+| `output/imdgroup.gro` | First protein frame written by `grompp`, with the box. The notebook assembles the chains and uses this frame as the PLUMED and visualization reference. |
 
 None of these are in the repository (`*.trr`, `*.tpr`, `*.top`, `*.npz`
 and `*.gro` here are gitignored, as is `output/`). Ways to get them:
@@ -106,6 +109,9 @@ tool chain), symlink or copy it under the names above and set `DT`,
 `REMOVE_RIGID` (`False`, or `PCNA_REMOVE_RIGID=0`, if rigid-body translation
 and rotation were removed already) and `COPIES_BY` in the notebook's first
 cell. The bead order must be chain-major or carry per-chain `segid`s.
+Backmapping, PLUMED output and the protein pictures also need `cg-map.npz`,
+`output/topol_prot.tpr` and `output/imdgroup.gro` from the same all-atom
+system.
 
 ## Route C — build your own all-atom system (optional)
 
