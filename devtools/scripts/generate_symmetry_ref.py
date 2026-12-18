@@ -87,7 +87,7 @@ def write_c3_trajectory_ref(path: Path) -> None:
         epsilon=res.symmetry_epsilon,
         irreps=res.mode_irreps.astype(str),
         degenerate=res.mode_degenerate,
-        multiple=res.mode_multiple,
+        irrep_rank=res.mode_irrep_rank,
         vdos_total=res.vdos_total,
         avg_temperature=np.float64(res.avg_temperature),
         **{f"projector/{k}": v for k, v in proj.items()},
@@ -135,7 +135,7 @@ def write_d3_library_ref(path: Path) -> None:
         epsilon=np.float64(raw.epsilon[0]),
         irreps=raw.irreps[0].astype(str),
         degenerate=raw.degenerate[0],
-        multiple=raw.multiple[0],
+        irrep_rank=raw.irrep_rank[0],
         **{f"projector/{k}": v for k, v in proj.items()},
         **arrays,
     )

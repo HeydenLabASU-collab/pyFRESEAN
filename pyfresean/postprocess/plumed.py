@@ -332,23 +332,23 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
 def irrep_cv_lines(
     irreps: Sequence[str],
     degenerate: Sequence[int],
-    multiple: Sequence[int],
+    irrep_rank: Sequence[int],
     mode_indices: Sequence[int],
     *,
     label: str = "pca",
 ) -> tuple[list[str], list[str]]:
     """PLUMED collective variables for a set of irrep-labelled modes.
 
-    ``irreps``, ``degenerate`` and ``multiple`` are the per-mode arrays
+    ``irreps``, ``degenerate`` and ``irrep_rank`` are the per-mode arrays
     of one frequency bin from a symmetry-adapted run
     (``results.mode_irreps[k]``, ``results.mode_degenerate[k]``,
-    ``results.mode_multiple[k]``). ``mode_indices`` are the modes written
+    ``results.mode_irrep_rank[k]``). ``mode_indices`` are the modes written
     to the PLUMED mode PDB, in that order, so mode ``mode_indices[j]`` is
     ``<label>.eig-<j+1>``.
 
     Modes of a non-degenerate irrep (``A``, ``B``) are used as they are.
-    The two degenerate partners of one ``E`` multiple (same irrep, same
-    ``multiple``, ``degenerate`` 0 and 1) are combined into the
+    The two degenerate partners of one ``E`` eigenvalue (same irrep, same
+    ``irrep_rank``, ``degenerate`` 0 and 1) are combined into the
     rotation-invariant ``|z| = sqrt(a² + b²)`` with a ``CUSTOM`` line,
     because biasing ``a`` and ``b`` separately would bias the ``n``
     symmetry-equivalent open states unequally. A degenerate partner whose
@@ -362,38 +362,38 @@ def irrep_cv_lines(
         PLUMED lines defining the combined variables (empty if none).
     args : list of str
         Names to bias or print: ``<label>.eig-<j>`` for single modes and
-        ``z<irrep>_<multiple>`` for combined ones, in the order of first
-        appearance in ``mode_indices``.
+        ``z<irrep>_<rank>`` for combined ones, in the order of first
+        appearance in ``mode_indices``. ``<rank>`` is ``irrep_rank + 1``.
     """
     irreps = [str(s) for s in irreps]
     degenerate = [int(d) for d in degenerate]
-    multiple = [int(m) for m in multiple]
+    irrep_rank = [int(rank) for rank in irrep_rank]
     selected = [int(i) for i in mode_indices]
     if not selected:
         raise ValueError("mode_indices must contain at least one mode")
     n_modes = len(irreps)
-    if len(degenerate) != n_modes or len(multiple) != n_modes:
+    if len(degenerate) != n_modes or len(irrep_rank) != n_modes:
         raise ValueError(
-            "irreps, degenerate and multiple must have one entry per mode"
+            "irreps, degenerate and irrep_rank must have one entry per mode"
         )
 
     eig_name = {mode: f"{label}.eig-{j + 1}" for j, mode in enumerate(selected)}
-    # group selected modes by (irrep, multiple)
+    # group selected modes by (irrep, rank within that irrep)
     groups: dict[tuple[str, int], list[int]] = {}
     order: list[tuple[str, int]] = []
     for mode in selected:
         if mode < 0 or mode >= n_modes:
             raise ValueError(f"mode index {mode} out of range")
-        key = (irreps[mode], multiple[mode])
+        key = (irreps[mode], irrep_rank[mode])
         if key not in groups:
             groups[key] = []
             order.append(key)
         groups[key].append(mode)
 
-    # how many partners does each (irrep, multiple) have in the full set?
+    # how many partners does each (irrep, rank) have in the full set?
     full_count: dict[tuple[str, int], int] = {}
     for mode in range(n_modes):
-        key = (irreps[mode], multiple[mode])
+        key = (irreps[mode], irrep_rank[mode])
         full_count[key] = full_count.get(key, 0) + 1
 
     lines: list[str] = []
@@ -407,7 +407,7 @@ def irrep_cv_lines(
         if len(members) != d:
             missing = d - len(members)
             raise ValueError(
-                f"irrep {key[0]!r} multiple {key[1]} has {d} degenerate "
+                f"irrep {key[0]!r} rank {key[1]} has {d} degenerate "
                 f"partners but only {len(members)} are in mode_indices "
                 f"({missing} missing); include all partners so the "
                 "rotation-invariant |z| can be formed"
@@ -428,7 +428,7 @@ def write_plumed_irrep_projection_input(
     path: str,
     irreps: Sequence[str],
     degenerate: Sequence[int],
-    multiple: Sequence[int],
+    irrep_rank: Sequence[int],
     mode_indices: Sequence[int],
     *,
     reference: str = "plumed-mode-input.pdb",
@@ -443,7 +443,7 @@ def write_plumed_irrep_projection_input(
     collective-variable names that :func:`write_plumed_metad_input` can
     take as ``args`` (with the matching ``extra_lines``).
     """
-    lines, args = irrep_cv_lines(irreps, degenerate, multiple, mode_indices)
+    lines, args = irrep_cv_lines(irreps, degenerate, irrep_rank, mode_indices)
     raw = [f"pca.eig-{index}" for index in range(1, len(mode_indices) + 1)]
     printed = ",".join(dict.fromkeys(raw + args))
     body = "".join(f"{line}\n" for line in lines)

@@ -35,16 +35,17 @@ def c3_universe():
 
 
 def top_projectors(modes, bin_index: int, k: int) -> dict[str, np.ndarray]:
-    """Projector onto the top-``k`` *multiples* of each irrep at one bin.
+    """Projector onto the top-``k`` eigenvalues of each irrep at one bin.
 
-    All degenerate partners of a multiple are included, so the subspace
+    All degenerate partners of one eigenvalue are included, so the subspace
     does not depend on the arbitrary phase/rotation LAPACK picks inside a
     degenerate pair.
     """
     out = {}
     for label in np.unique(modes.irreps[bin_index]):
         rows = np.flatnonzero(
-            (modes.irreps[bin_index] == label) & (modes.multiple[bin_index] < k)
+            (modes.irreps[bin_index] == label)
+            & (modes.irrep_rank[bin_index] < k)
         )
         v = modes.eigenvectors[bin_index][rows]
         out[str(label)] = v.T @ v

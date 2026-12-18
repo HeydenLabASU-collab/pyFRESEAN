@@ -83,7 +83,7 @@ def test_c3_trajectory_end_to_end():
     assert np.allclose(res.symmetry_epsilon, data["epsilon"], atol=ATOL_EPS)
     assert np.array_equal(res.mode_irreps.astype(str), data["irreps"])
     assert np.array_equal(res.mode_degenerate, data["degenerate"])
-    assert np.array_equal(res.mode_multiple, data["multiple"])
+    assert np.array_equal(res.mode_irrep_rank, data["irrep_rank"])
     assert np.allclose(res.vdos_total, data["vdos_total"], rtol=1e-7)
     assert np.isclose(res.avg_temperature, float(data["avg_temperature"]))
     modes = symmetry_adapted_modes(res.corr_matrix, basis)
@@ -108,7 +108,7 @@ def test_d3_library_basis_on_random_matrix():
     )
     assert np.array_equal(modes.irreps[0].astype(str), data["irreps"])
     assert np.array_equal(modes.degenerate[0], data["degenerate"])
-    assert np.array_equal(modes.multiple[0], data["multiple"])
+    assert np.array_equal(modes.irrep_rank[0], data["irrep_rank"])
     _check_projectors(data, modes)
 
 

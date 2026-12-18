@@ -52,8 +52,13 @@ from pyfresean.parallel import (
     build_phase_parallelism,
     resolve_n_jobs,
 )
-from pyfresean.symmetry.adapt import SymmetryModes, symmetry_adapted_modes
+from pyfresean.symmetry.adapt import (
+    SymmetryModes,
+    symmetry_adapted_modes,
+    symmetry_spectrum,
+)
 from pyfresean.symmetry.basis import SymmetryBasis
+from pyfresean.symmetry.cyclic import cyclic_basis
 
 if TYPE_CHECKING:
     from MDAnalysis.core.groups import AtomGroup
@@ -132,18 +137,32 @@ class FRESEAN(AnalysisBase):
                 "corr_matrix": {"n_jobs": 8, "omp_threads": 1},
                 "eigen": {"n_jobs": 1, "omp_threads": 8},
             }
-    symmetry: :class:`~pyfresean.symmetry.SymmetryBasis` or None
-        Optional point-group symmetry-adapted basis ``S`` for the
-        selection (``3 * n_atoms`` DOFs). When given, the eigen step
+    symmetry: :class:`~pyfresean.symmetry.SymmetryBasis`, str, or None
+        Optional point-group symmetry for the selection. A
+        :class:`~pyfresean.symmetry.SymmetryBasis` is used as given.
+        A cyclic name such as ``"C3"`` builds that basis here: ``copies``
+        are required, the axis is fitted from ``reference_positions``
+        (or from the selection's current positions), and the result is
+        stored on :attr:`symmetry`. When a basis is set, the eigen step
         diagonalizes the group-averaged matrix ``A[C̃(ω)]`` block by block
         in the irreps of the group instead of ``C̃(ω)`` itself; see
         :mod:`pyfresean.symmetry.adapt`. Trajectory reading, the velocity
-        FFT, the correlation matrix and the VDOS are unchanged. Build the
-        basis with :func:`pyfresean.symmetry.cyclic_basis` (``C_n``) or
-        load one from the point-group backend with
-        :func:`pyfresean.symmetry.load_basis` (any point group).
-        The basis must be built in the same frame as the correlation
-        matrix (the aligned reference frame).
+        FFT, the correlation matrix and the VDOS are unchanged. ``D_n``
+        and the other point groups are passed as a basis from
+        :func:`pyfresean.symmetry.load_basis` or
+        :func:`pyfresean.symmetry.build_basis`.
+        The basis must be in the same frame as the correlation
+        matrix (the aligned reference frame). ``results.symmetry_epsilon``
+        and ``results.vdos_irreps`` are filled for every correlation
+        bin whenever the full matrix is stored; mode labels are filled
+        only for the bins in ``compute_modes``.
+    copies
+        Symmetry-related copies of the asymmetric unit, each in the same
+        internal order. Required when ``symmetry`` is a cyclic name, and
+        unused when ``symmetry`` is already a basis.
+    reference_positions
+        ``(N, 3)`` positions in the aligned frame, used to fit the cyclic
+        axis. Defaults to the selection's current positions.
     Spectral outputs are configured per :meth:`run` (not at construction).
     See :meth:`run` for ``read_traj``, ``compute_vdos``, ``compute_corr_matrix``,
     and ``compute_modes``.
@@ -188,12 +207,18 @@ class FRESEAN(AnalysisBase):
           the temperature inferred from the trace; ``vdos_norm``
         * ``vdos_freqs``, ``vdos_total``
         * ``mode_freqs``, ``eigenvalues``, ``eigenvectors``
-        * with ``symmetry``: ``mode_irreps`` (irrep label per mode),
-          ``mode_degenerate`` (partner index ``μ`` per mode),
-          ``mode_multiple`` (rank within the irrep block), and
-          ``symmetry_epsilon`` (``ε(ω)`` per mode frequency); all
-          ``(n_mode_bins, n)`` except ``symmetry_epsilon``
-          ``(n_mode_bins,)``. ``eigenvectors`` stay in the DOF basis.
+        * with ``symmetry`` and a stored correlation matrix:
+          ``symmetry_epsilon`` (``ε(ω)`` on ``corr_freqs``, shape
+          ``(n_corr,)``), ``irrep_labels`` and ``vdos_irreps``
+          (``(n_corr, n_irrep)``; each column is that irrep's share of
+          the trace, and the columns sum to ``tr(C̃)``). These follow
+          the correlation grid, including when ``compute_modes`` is a
+          frequency subset or is skipped.
+        * with ``symmetry`` and ``compute_modes``: ``mode_irreps``,
+          ``mode_degenerate`` (partner index ``μ``) and
+          ``mode_irrep_rank`` (rank within the irrep; ``0`` is that
+          irrep's largest eigenvalue), each
+          ``(n_mode_bins, n)``. ``eigenvectors`` stay in the DOF basis.
         * ``fresean_frame_key`` — frame selection tag for ``read_traj=False``
 
         Time-domain ``velocities`` are not kept after :meth:`_conclude`.
@@ -374,7 +399,9 @@ class FRESEAN(AnalysisBase):
         sigma: float = 10.0,
         lag_symmetrization: LagSymmetrization = "mirror",
         parallel: Optional[Mapping[str, Mapping[str, int]]] = None,
-        symmetry: Optional[SymmetryBasis] = None,
+        symmetry: Optional[Union[SymmetryBasis, str]] = None,
+        copies: Optional[Sequence] = None,
+        reference_positions: Optional[np.ndarray] = None,
         source_temperature: Optional[Union[AATemperature, str, Path]] = None,
         **kwargs,
     ):
@@ -406,27 +433,84 @@ class FRESEAN(AnalysisBase):
             )
         self.lag_symmetrization = lag_symmetrization
         self._parallel = build_phase_parallelism(parallel)
-        if symmetry is not None and not isinstance(symmetry, SymmetryBasis):
-            raise TypeError(
-                "symmetry must be a pyfresean.symmetry.SymmetryBasis "
-                f"(got {type(symmetry).__name__}); build one with "
-                "cyclic_basis(...) or load_basis(...)"
-            )
-        if (
-            symmetry is not None
-            and symmetry.n_dof != 3 * self.atomgroup.n_atoms
-        ):
-            raise ValueError(
-                f"symmetry basis acts on {symmetry.n_dof} DOFs but the "
-                f"selection has {3 * self.atomgroup.n_atoms}"
-            )
-        self.symmetry = symmetry
+        self.symmetry = self._resolve_symmetry(
+            symmetry, copies, reference_positions
+        )
         self._symmetry_modes: Optional[SymmetryModes] = None
         self.benchmark: Optional[dict[str, float]] = None
         self._run_plan: Optional[_FreseanRunPlan] = None
         self._frame_selection: Optional[np.ndarray] = None
         self._mode_freqs_req: Optional[Sequence[float]] = None
         self._vdos_freqs_req: Optional[Sequence[float]] = None
+
+    def _resolve_symmetry(
+        self,
+        symmetry: Optional[Union[SymmetryBasis, str]],
+        copies: Optional[Sequence],
+        reference_positions: Optional[np.ndarray],
+    ) -> Optional[SymmetryBasis]:
+        """Return the basis to use, building a ``C_n`` basis from a group name."""
+        if symmetry is None:
+            if copies is not None or reference_positions is not None:
+                raise ValueError(
+                    "copies and reference_positions are only used with symmetry="
+                )
+            return None
+        if isinstance(symmetry, SymmetryBasis):
+            if copies is not None or reference_positions is not None:
+                raise ValueError(
+                    "copies and reference_positions are only used when "
+                    "symmetry is a cyclic group name such as 'C3'"
+                )
+            basis = symmetry
+        elif isinstance(symmetry, str):
+            basis = self._cyclic_basis_from_name(
+                symmetry, copies, reference_positions
+            )
+        else:
+            raise TypeError(
+                "symmetry must be a cyclic group name such as 'C3' or a "
+                "pyfresean.symmetry.SymmetryBasis "
+                f"(got {type(symmetry).__name__})"
+            )
+        if basis.n_dof != 3 * self.atomgroup.n_atoms:
+            raise ValueError(
+                f"symmetry basis acts on {basis.n_dof} DOFs but the "
+                f"selection has {3 * self.atomgroup.n_atoms}"
+            )
+        return basis
+
+    def _cyclic_basis_from_name(
+        self,
+        name: str,
+        copies: Optional[Sequence],
+        reference_positions: Optional[np.ndarray],
+    ) -> SymmetryBasis:
+        text = name.strip().upper().replace("_", "")
+        if not text.startswith("C") or not text[1:].isdigit():
+            raise ValueError(
+                f"symmetry={name!r} is not a cyclic group name; pass "
+                "'C3', 'C6', ... or a SymmetryBasis for any other group"
+            )
+        order = int(text[1:])
+        if order < 2:
+            raise ValueError(
+                f"cyclic group order must be at least 2, got {name!r}"
+            )
+        if copies is None:
+            raise ValueError(
+                f"symmetry={name!r} needs copies=, the symmetry-related "
+                "copies of the asymmetric unit in matching internal order"
+            )
+        if len(copies) != order:
+            raise ValueError(
+                f"symmetry={name!r} needs {order} copies, got {len(copies)}"
+            )
+        return cyclic_basis(
+            self.atomgroup,
+            copies,
+            reference_positions=reference_positions,
+        )
 
     @staticmethod
     def _frequency_grid(n_corr: int, dt: float) -> np.ndarray:
@@ -843,19 +927,39 @@ class FRESEAN(AnalysisBase):
         return eigenvalues, eigenvectors
 
     def _store_symmetry_results(self, modes: Optional[SymmetryModes]) -> None:
-        """Attach irrep bookkeeping (or ``None``) to :attr:`results`."""
+        """Attach per-mode irrep bookkeeping (or ``None``) to :attr:`results`.
+
+        ``symmetry_epsilon`` and ``vdos_irreps`` are the correlation-grid
+        results and are stored by :meth:`_store_symmetry_spectrum`.
+        """
         if self.symmetry is None:
             return
         if modes is None:
             self.results.mode_irreps = None
             self.results.mode_degenerate = None
-            self.results.mode_multiple = None
-            self.results.symmetry_epsilon = None
+            self.results.mode_irrep_rank = None
             return
         self.results.mode_irreps = modes.irreps
         self.results.mode_degenerate = modes.degenerate
-        self.results.mode_multiple = modes.multiple
-        self.results.symmetry_epsilon = modes.epsilon
+        self.results.mode_irrep_rank = modes.irrep_rank
+
+    def _store_symmetry_spectrum(
+        self, corr_matrix: Optional[np.ndarray]
+    ) -> None:
+        """Store ``ε(ω)`` and the irrep trace on the correlation grid."""
+        if self.symmetry is None:
+            return
+        if not isinstance(corr_matrix, np.ndarray) or corr_matrix.ndim != 3:
+            self.results.symmetry_epsilon = None
+            self.results.irrep_labels = None
+            self.results.vdos_irreps = None
+            return
+        epsilon, labels, irrep_trace = symmetry_spectrum(
+            corr_matrix, self.symmetry
+        )
+        self.results.symmetry_epsilon = epsilon
+        self.results.irrep_labels = labels
+        self.results.vdos_irreps = irrep_trace
 
     def _init_run_metadata(self) -> None:
         n_elements = self.atomgroup.n_atoms * 3
@@ -1058,6 +1162,8 @@ class FRESEAN(AnalysisBase):
             self.results.eigenvalues = None
             self.results.eigenvectors = None
             self._store_symmetry_results(None)
+
+        self._store_symmetry_spectrum(corr_matrix)
 
         if self.compute_corr_matrix and isinstance(corr_matrix, np.ndarray):
             stored_corr = corr_matrix

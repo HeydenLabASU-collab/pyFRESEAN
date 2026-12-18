@@ -8,6 +8,7 @@ from pyfresean.symmetry import (
     group_average,
     symmetry_adapted_modes,
     symmetry_epsilon,
+    symmetry_spectrum,
 )
 from pyfresean.tests.symmetry.toys import cyclic_assembly, group_averaged_matrix
 
@@ -57,9 +58,9 @@ def test_degenerate_partners_share_eigenvalues(toy):
         v0 = res.eigenvalues[0][res.mask(b.label, 0)[0]]
         v1 = res.eigenvalues[0][res.mask(b.label, 1)[0]]
         assert np.allclose(np.sort(v0), np.sort(v1))
-        # partners of one multiple appear together
-        mult0 = res.multiple[0][res.mask(b.label, 0)[0]]
-        mult1 = res.multiple[0][res.mask(b.label, 1)[0]]
+        # partners of one eigenvalue share an irrep rank
+        mult0 = res.irrep_rank[0][res.mask(b.label, 0)[0]]
+        mult1 = res.irrep_rank[0][res.mask(b.label, 1)[0]]
         assert np.array_equal(np.sort(mult0), np.sort(mult1))
 
 
@@ -78,6 +79,9 @@ def test_nonsymmetric_matrix_diagonalizes_group_average(toy):
     assert res.epsilon[0] > 0.1
     # the trace is preserved by the group average
     assert np.isclose(vals.sum(), np.trace(raw))
+    _, labels, irrep_trace = symmetry_spectrum(raw, basis)
+    assert list(labels) == [block.label for block in basis.blocks]
+    assert np.isclose(irrep_trace.sum(), np.trace(raw))
 
 
 def test_wrong_axis_sign_leaks():

@@ -107,6 +107,15 @@ def test_reversed_copy_order_is_a_valid_relabeling():
     assert basis.meta["geometry_rmsd"] < 1e-4
 
 
+def test_mismatched_copy_masses_warn():
+    u, copies, _ = cyclic_assembly(3, 2, AXIS, seed=6)
+    masses = np.array(u.atoms.masses)
+    masses[copies[1].indices] = 2.0
+    u.atoms.masses = masses
+    with pytest.warns(SymmetryGeometryWarning, match="mass"):
+        cyclic_basis(u.atoms, copies, axis=AXIS, verbose=False)
+
+
 def test_scrambled_unit_order_warns():
     """Swapping the two beads inside copy 1 breaks the correspondence."""
     u, copies, _ = cyclic_assembly(3, 2, AXIS, seed=6)

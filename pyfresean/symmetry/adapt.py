@@ -51,6 +51,7 @@ __all__ = [
     "group_average",
     "symmetry_adapted_modes",
     "symmetry_epsilon",
+    "symmetry_spectrum",
     "LABEL_DTYPE",
 ]
 
@@ -64,7 +65,9 @@ class SymmetryModes:
     Attributes
     ----------
     eigenvalues : (n_bins, 3N)
-        Descending within each bin. Degenerate partners share a value.
+        One list per bin, sorted descending across all irreps. Partners
+        that share a value stay adjacent. ``irrep_rank`` is the rank
+        inside one irrep, not this overall order.
     eigenvectors : (n_bins, 3N, 3N)
         Real, orthonormal, **row** ``k`` is mode ``k`` in the DOF basis —
         the same layout as :attr:`FRESEAN.results.eigenvectors`.
@@ -74,9 +77,10 @@ class SymmetryModes:
         Partner index ``μ`` of each mode inside its irrep (``0`` for a
         non-degenerate irrep; ``0``/``1`` = ``Re``/``Im`` for a complex
         pair).
-    multiple : (n_bins, 3N) int
-        Rank of the mode's eigenvalue inside its irrep block (``0`` = the
-        largest eigenvalue of that irrep at that frequency).
+    irrep_rank : (n_bins, 3N) int
+        Rank of the mode's eigenvalue inside its irrep (``0`` = the
+        largest eigenvalue of that irrep at that frequency). Both
+        partners of one degenerate eigenvalue share a rank.
     epsilon : (n_bins,)
         ``ε(ω)`` as defined in the module docstring.
     norm_total : (n_bins,)
@@ -87,7 +91,7 @@ class SymmetryModes:
     eigenvectors: np.ndarray
     irreps: np.ndarray
     degenerate: np.ndarray
-    multiple: np.ndarray
+    irrep_rank: np.ndarray
     epsilon: np.ndarray
     norm_total: np.ndarray
 
@@ -151,8 +155,9 @@ def _diagonalize_one(
 ]:
     """Symmetry-adapted modes of one ``3N × 3N`` matrix.
 
-    Returns ``(eigenvalues, eigenvectors, irreps, degenerate, multiple,
-    epsilon, norm_total)`` with modes sorted by descending eigenvalue.
+    Returns ``(eigenvalues, eigenvectors, irreps, degenerate, irrep_rank,
+    epsilon, norm_total)`` with modes sorted by descending eigenvalue
+    across every irrep.
     """
     n = basis.n_dof
     S = basis.S
@@ -249,7 +254,7 @@ def symmetry_adapted_modes(
     eigenvectors = np.empty((n_bins, n, n), dtype=np.float64)
     irreps = np.empty((n_bins, n), dtype=LABEL_DTYPE)
     degenerate = np.empty((n_bins, n), dtype=np.int64)
-    multiple = np.empty((n_bins, n), dtype=np.int64)
+    irrep_rank = np.empty((n_bins, n), dtype=np.int64)
     epsilon = np.empty(n_bins, dtype=np.float64)
     norm_total = np.empty(n_bins, dtype=np.float64)
 
@@ -259,7 +264,7 @@ def symmetry_adapted_modes(
             eigenvectors[out_index],
             irreps[out_index],
             degenerate[out_index],
-            multiple[out_index],
+            irrep_rank[out_index],
             epsilon[out_index],
             norm_total[out_index],
         ) = _diagonalize_one(corr[freq_index], basis)
@@ -283,10 +288,84 @@ def symmetry_adapted_modes(
         eigenvectors=eigenvectors,
         irreps=irreps,
         degenerate=degenerate,
-        multiple=multiple,
+        irrep_rank=irrep_rank,
         epsilon=epsilon,
         norm_total=norm_total,
     )
+
+
+def _as_frequency_stack(
+    corr_matrix: np.ndarray,
+) -> tuple[np.ndarray, bool]:
+    corr = np.asarray(corr_matrix, dtype=np.float64)
+    single = corr.ndim == 2
+    if single:
+        corr = corr[np.newaxis]
+    if corr.ndim != 3 or corr.shape[1] != corr.shape[2]:
+        raise ValueError(
+            "corr_matrix must have shape (n_freq, 3N, 3N) or (3N, 3N)"
+        )
+    return corr, single
+
+
+def _frequency_symmetry(
+    corr: np.ndarray, basis: SymmetryBasis
+) -> tuple[float, np.ndarray]:
+    """``ε`` and ``d_Γ tr(c̄_Γ)`` for one matrix.
+
+    The irrep traces sum to ``tr(C)``: they are the trace of ``A[C]``
+    split by irrep, and the group average preserves the trace.
+    """
+    traces = np.empty(len(basis.blocks), dtype=np.float64)
+    total = float(np.sum(corr * corr))
+    sym = 0.0
+    for i, block in enumerate(basis.blocks):
+        c = _block_projection(corr, basis.S, block)
+        sym += block.degeneracy * float(np.sum(np.abs(c) ** 2))
+        traces[i] = block.degeneracy * float(np.real(np.trace(c)))
+    epsilon = (
+        float(np.sqrt(max(0.0, 1.0 - sym / total))) if total > 0.0 else 0.0
+    )
+    return epsilon, traces
+
+
+def symmetry_spectrum(
+    corr_matrix: np.ndarray, basis: SymmetryBasis
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``ε(ω)`` and the irrep traces of ``A[C̃]``, without the eigensolve.
+
+    Parameters
+    ----------
+    corr_matrix : ndarray (n_freq, 3N, 3N) or (3N, 3N)
+    basis : SymmetryBasis
+
+    Returns
+    -------
+    epsilon : (n_freq,) or 0-d
+        ``ε(ω)`` from :func:`symmetry_epsilon`.
+    labels : (n_irrep,) str
+        Irrep label of each column of ``irrep_trace``, in basis order.
+    irrep_trace : (n_freq, n_irrep) or (n_irrep,)
+        ``d_Γ tr(c̄_Γ)`` at each frequency. Summing over irreps recovers
+        ``tr(C̃)``, which is the total VDoS of a normalized FRESEAN
+        matrix.
+    """
+    corr, single = _as_frequency_stack(corr_matrix)
+    if basis.n_dof != corr.shape[1]:
+        raise ValueError(
+            f"basis acts on {basis.n_dof} DOFs but corr_matrix has "
+            f"{corr.shape[1]}"
+        )
+    labels = np.array(
+        [block.label for block in basis.blocks], dtype=LABEL_DTYPE
+    )
+    epsilon = np.empty(corr.shape[0], dtype=np.float64)
+    irrep_trace = np.empty((corr.shape[0], len(basis.blocks)), dtype=np.float64)
+    for k in range(corr.shape[0]):
+        epsilon[k], irrep_trace[k] = _frequency_symmetry(corr[k], basis)
+    if single:
+        return epsilon[0], labels, irrep_trace[0]
+    return epsilon, labels, irrep_trace
 
 
 def symmetry_epsilon(
@@ -297,22 +376,8 @@ def symmetry_epsilon(
     Returns an array of shape ``(n_freq,)`` (or a 0-d array for a single
     matrix).
     """
-    corr = np.asarray(corr_matrix, dtype=np.float64)
-    single = corr.ndim == 2
-    if single:
-        corr = corr[np.newaxis]
-    out = np.empty(corr.shape[0], dtype=np.float64)
-    for k in range(corr.shape[0]):
-        total = float(np.sum(corr[k] * corr[k]))
-        if total <= 0.0:
-            out[k] = 0.0
-            continue
-        sym = 0.0
-        for block in basis.blocks:
-            c = _block_projection(corr[k], basis.S, block)
-            sym += block.degeneracy * float(np.sum(np.abs(c) ** 2))
-        out[k] = np.sqrt(max(0.0, 1.0 - sym / total))
-    return out[0] if single else out
+    epsilon, _, _ = symmetry_spectrum(corr_matrix, basis)
+    return epsilon
 
 
 def group_average(corr_matrix: np.ndarray, basis: SymmetryBasis) -> np.ndarray:

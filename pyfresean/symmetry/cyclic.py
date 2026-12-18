@@ -252,6 +252,21 @@ def cyclic_basis(
     layout = copy_layout(atomgroup, copies)
     n, m = layout.shape
     n_dof = 3 * n * m
+    masses = np.asarray(getattr(atomgroup, "masses", []), dtype=np.float64)
+    if masses.shape == (n * m,):
+        reference_mass = masses[layout[0]]
+        mismatched = any(
+            not np.allclose(masses[layout[p]], reference_mass)
+            for p in range(1, n)
+        )
+        if mismatched:
+            warnings.warn(
+                "symmetry copies do not have matching masses; the "
+                "mass-weighted correlation transforms as D(g) = T(g) ⊗ R(g) "
+                "only when symmetry-related beads have equal mass",
+                SymmetryGeometryWarning,
+                stacklevel=2,
+            )
     if reference_positions is None:
         reference_positions = np.asarray(atomgroup.positions, dtype=np.float64)
     positions = np.asarray(reference_positions, dtype=np.float64)

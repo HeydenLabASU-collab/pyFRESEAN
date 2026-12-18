@@ -56,15 +56,19 @@ def test_symmetry_results_fields(universe):
     assert res.eigenvectors.shape == (4, 18, 18)
     assert res.mode_irreps.shape == (4, 18)
     assert res.mode_degenerate.shape == (4, 18)
-    assert res.mode_multiple.shape == (4, 18)
+    assert res.mode_irrep_rank.shape == (4, 18)
     assert res.symmetry_epsilon.shape == (4,)
     assert set(np.unique(res.mode_irreps)) == {"A", "E"}
     assert np.all(res.symmetry_epsilon >= 0.0)
-    # eigenvalues sum to the trace (group average preserves the trace)
+    assert np.array_equal(res.irrep_labels.astype(str), ["A", "E"])
+    assert res.vdos_irreps.shape == (4, 2)
     traces = np.trace(res.corr_matrix, axis1=1, axis2=2)
+    assert np.allclose(res.vdos_irreps.sum(axis=1), traces)
+    # eigenvalues sum to the trace (group average preserves the trace)
     assert np.allclose(res.eigenvalues.sum(axis=1), traces)
     # agrees with the standalone function on the stored matrix
     direct = symmetry_adapted_modes(res.corr_matrix, basis)
+    assert np.allclose(res.symmetry_epsilon, direct.epsilon)
     assert np.allclose(direct.eigenvalues, res.eigenvalues)
     assert np.allclose(direct.eigenvectors, res.eigenvectors)
     # and the modes are eigenvectors of the group average
@@ -84,6 +88,8 @@ def test_symmetry_leaves_corr_matrix_and_vdos_unchanged(universe):
     assert np.allclose(plain.results.corr_matrix, sym.results.corr_matrix)
     assert np.allclose(plain.results.vdos_total, sym.results.vdos_total)
     assert not hasattr(plain.results, "mode_irreps")
+    assert not hasattr(plain.results, "symmetry_epsilon")
+    assert not hasattr(plain.results, "vdos_irreps")
 
 
 def test_exactly_symmetric_trajectory_has_zero_epsilon(symmetric_universe):
@@ -105,7 +111,19 @@ def test_mode_frequency_subset(universe):
     analysis = FRESEAN(u, n_corr=4, dt=0.004, sigma=10.0, symmetry=basis)
     analysis.run(compute_modes=[0.0])
     assert analysis.results.eigenvalues.shape == (1, 18)
-    assert analysis.results.symmetry_epsilon.shape == (1,)
+    assert analysis.results.symmetry_epsilon.shape == (analysis.n_corr,)
+    assert analysis.results.vdos_irreps.shape == (analysis.n_corr, 2)
+    mode_bin = int(
+        np.argmin(
+            np.abs(analysis.results.corr_freqs - analysis.results.mode_freqs[0])
+        )
+    )
+    direct = symmetry_adapted_modes(
+        analysis.results.corr_matrix, basis, freq_indices=[mode_bin]
+    )
+    assert np.isclose(
+        analysis.results.symmetry_epsilon[mode_bin], direct.epsilon[0]
+    )
 
 
 def test_no_modes_sets_symmetry_fields_none(universe):
@@ -114,7 +132,10 @@ def test_no_modes_sets_symmetry_fields_none(universe):
     analysis = FRESEAN(u, n_corr=4, dt=0.004, sigma=10.0, symmetry=basis)
     analysis.run(compute_modes=False)
     assert analysis.results.mode_irreps is None
-    assert analysis.results.symmetry_epsilon is None
+    assert analysis.results.symmetry_epsilon.shape == (analysis.n_corr,)
+    assert analysis.results.vdos_irreps.shape[0] == analysis.n_corr
+    traces = np.trace(analysis.results.corr_matrix, axis1=1, axis2=2)
+    assert np.allclose(analysis.results.vdos_irreps.sum(axis=1), traces)
 
 
 def test_symmetry_argument_validation(universe):
@@ -122,8 +143,35 @@ def test_symmetry_argument_validation(universe):
     basis = cyclic_basis(u.atoms, copies, axis=AXIS)
     with pytest.raises(ValueError, match="DOFs"):
         FRESEAN(u, select="index 0:2", n_corr=4, symmetry=basis)
-    with pytest.raises(TypeError, match="SymmetryBasis"):
+    with pytest.raises(ValueError, match="copies"):
         FRESEAN(u, n_corr=4, symmetry="C3")
+    with pytest.raises(ValueError, match="copies"):
+        FRESEAN(u, n_corr=4, copies=copies)
+    with pytest.raises(ValueError, match="3 copies"):
+        FRESEAN(u, n_corr=4, symmetry="C3", copies=copies[:2])
+    with pytest.raises(ValueError, match="cyclic group name"):
+        FRESEAN(u, n_corr=4, symmetry="D3", copies=copies)
+
+
+def test_cyclic_name_builds_the_same_basis(universe):
+    u, copies = universe
+    u.trajectory[0]
+    reference = u.atoms.positions.copy()
+    basis = cyclic_basis(u.atoms, copies, reference_positions=reference)
+    analysis = FRESEAN(
+        u,
+        n_corr=4,
+        dt=0.004,
+        sigma=10.0,
+        symmetry="C3",
+        copies=copies,
+        reference_positions=reference,
+    )
+    assert analysis.symmetry is not None
+    assert analysis.symmetry.meta["order"] == 3
+    assert np.allclose(analysis.symmetry.S, basis.S)
+    analysis.run(compute_modes=[0.0])
+    assert analysis.results.mode_irreps is not None
 
 
 def test_plumed_irrep_outputs(universe, tmp_path):
@@ -135,7 +183,7 @@ def test_plumed_irrep_outputs(universe, tmp_path):
     irreps, deg, mult = (
         res.mode_irreps[0],
         res.mode_degenerate[0],
-        res.mode_multiple[0],
+        res.mode_irrep_rank[0],
     )
     # top A mode and the top E pair
     a_top = int(np.flatnonzero(irreps == "A")[0])

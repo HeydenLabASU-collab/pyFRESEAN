@@ -213,6 +213,26 @@ class SymmetryBasis:
                 return b
         raise KeyError(f"no irrep {label!r} in basis; have {self.labels}")
 
+    def isotypic_projector(self, label: str) -> np.ndarray:
+        """Orthogonal projector onto the isotypic subspace of one irrep.
+
+        ``P_Γ = S_Γ S_Γᴴ``, returned as a real ``(3N, 3N)`` matrix. For a
+        complex pair both the ``+q`` and ``-q`` sectors are included, so
+        ``P_E`` is the projector onto the real two-dimensional irrep.
+        ``P_Γ`` is independent of the arbitrary unitary choice inside the
+        block, ``P_Γ² = P_Γ``, and the projectors of every irrep sum to
+        the identity.
+        """
+        block = self.block(label)
+        if block.complex_pair:
+            cols = block.complex_sector(self.S)
+            proj = cols @ cols.conj().T
+            proj = proj + proj.conj()
+        else:
+            cols = self.S[:, block.columns]
+            proj = cols @ cols.conj().T
+        return np.real(proj)
+
     def _check_partition(self) -> None:
         """Every column of ``S`` must be claimed exactly once.
 

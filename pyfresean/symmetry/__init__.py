@@ -15,6 +15,7 @@ from pyfresean.symmetry.adapt import (
     group_average,
     symmetry_adapted_modes,
     symmetry_epsilon,
+    symmetry_spectrum,
 )
 from pyfresean.symmetry.basis import IrrepBlock, SymmetryBasis
 from pyfresean.symmetry.cyclic import (
@@ -59,4 +60,5 @@ __all__ = [
     "symmetry_adapted_modes",
     "symmetry_elements",
     "symmetry_epsilon",
+    "symmetry_spectrum",
 ]

@@ -29,6 +29,22 @@ def _same_modes(b1, b2):
     assert r1.epsilon[0] < 1e-6 and r2.epsilon[0] < 1e-6
 
 
+def test_isotypic_projectors_partition_the_identity():
+    basis = _c3_basis()
+    projectors = [basis.isotypic_projector(label) for label in basis.labels]
+    total = np.zeros((basis.n_dof, basis.n_dof))
+    for label, proj in zip(basis.labels, projectors):
+        assert proj.shape == (basis.n_dof, basis.n_dof)
+        assert np.allclose(proj, proj.T, atol=1e-10)
+        assert np.allclose(proj @ proj, proj, atol=1e-10)
+        assert np.isclose(np.trace(proj), basis.block(label).n_modes)
+        total += proj
+    assert np.allclose(total, np.eye(basis.n_dof), atol=1e-10)
+    assert np.allclose(projectors[0] @ projectors[1], 0.0, atol=1e-10)
+    with pytest.raises(KeyError, match="no irrep"):
+        basis.isotypic_projector("T")
+
+
 def test_npz_round_trip(tmp_path):
     basis = _c3_basis()
     path = tmp_path / "c3.npz"

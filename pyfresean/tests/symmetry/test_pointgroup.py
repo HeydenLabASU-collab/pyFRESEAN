@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 from pyfresean.symmetry import (
-    SymmetryBasis,
     load_basis,
     build_basis,
     cyclic_basis,
@@ -33,17 +32,6 @@ except ImportError:
 AXIS = np.array([0.0, 0.0, 1.0])  # the backend's standard C_n axis is z
 
 
-def _isotypic_projector(basis: SymmetryBasis, label: str) -> np.ndarray:
-    """``P_Γ = Σ_sectors S_Γ S_Γᴴ`` as a real matrix (complex pairs: both sectors)."""
-    b = basis.block(label)
-    if b.complex_pair:
-        cols = b.complex_sector(basis.S)
-        p = cols @ cols.conj().T
-        return np.real(p + p.conj())
-    cols = basis.S[:, b.columns]
-    return np.real(cols @ cols.conj().T)
-
-
 @pytest.mark.parametrize("n, m", [(3, 2), (4, 2), (6, 2)])
 def test_cn_matches_cyclic_basis(n, m):
     u, copies, pos = cyclic_assembly(n, m, AXIS, seed=100 + n)
@@ -57,8 +45,8 @@ def test_cn_matches_cyclic_basis(n, m):
     for b in ours.blocks:
         assert b.multiplicity == theirs.block(b.label).multiplicity
         assert b.degeneracy == theirs.block(b.label).degeneracy
-        p_ours = _isotypic_projector(ours, b.label)
-        p_theirs = _isotypic_projector(theirs, b.label)
+        p_ours = ours.isotypic_projector(b.label)
+        p_theirs = theirs.isotypic_projector(b.label)
         assert np.allclose(p_ours, p_theirs, atol=1e-8)
     raw, avg = group_averaged_matrix(n, m, AXIS, seed=110 + n)
     r_ours = symmetry_adapted_modes(raw, ours)
@@ -203,8 +191,8 @@ def test_build_basis_copies_route_matches_cyclic_basis():
     )
     for label in ("A", "E"):
         assert np.allclose(
-            _isotypic_projector(lib, label),
-            _isotypic_projector(cyc, label),
+            lib.isotypic_projector(label),
+            cyc.isotypic_projector(label),
             atol=1e-10,
         )
     assert np.allclose(
