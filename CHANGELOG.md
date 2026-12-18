@@ -34,6 +34,12 @@ The rules for this file:
   now uses the corrected widths. (PR #27)
 
 ### Added
+- ``AssembleComplex`` is a trajectory transformation that moves the
+  copies of a multimer into one periodic image. ``make-cg.py`` uses it
+  for the PCNA trimer. It replaces the local ``AssembleChains`` helper.
+- ``SymmetryBasis.isotypic_projector(label)`` returns the orthogonal
+  projector onto one irrep subspace. Notebooks 05 and 06 use it for
+  plain-mode irrep purity and for the irrep density of states.
 - Symmetry elements are reported: ``cyclic_basis`` and ``build_basis``
   record every rotation axis, mirror normal and inversion centre read
   off the operations in the reference frame (``meta["elements"]``,
@@ -52,8 +58,8 @@ The rules for this file:
   references that deviate from exact symmetry by Ångströms.
   Notebook ``examples/05_CG-pcna-symmetry-adapted.ipynb`` is a worked
   PCNA (C₃) example (basis, ε(ω), modes by irrep, plain vs
-  symmetry-adapted modes, PLUMED |z| input, cross-checks against the
-  library basis and the C-code matrix) with starter scripts in
+  symmetry-adapted modes, PLUMED |z| input, mode arrows on the whole
+  trimer) with starter scripts in
   ``examples/input_data/MD-PCNA-CG/``. (PR #TBD)
 - Example notebook ``06_propeller-symmetry-adapted``: symmetry-adapted
   FRESEAN on C₃ and C₆ harmonic toy molecules whose normal modes and
@@ -65,12 +71,15 @@ The rules for this file:
   space needed (about 2.2 TB for the default 20 ns) and stops if the
   disk cannot hold it. (PR #TBD)
 - Symmetry-adapted mode analysis (``pyfresean.symmetry``). ``FRESEAN(...,
-  symmetry=basis)`` diagonalizes the group-averaged correlation
+  symmetry=basis)`` or ``FRESEAN(..., symmetry="C3", copies=copies)``
+  diagonalizes the group-averaged correlation
   matrix ``A[C(w)]`` block by block in the irreps of a point group
   and labels every mode with its irrep (``results.mode_irreps``),
   degenerate-partner index (``results.mode_degenerate``) and rank in
-  its block (``results.mode_multiple``); ``results.symmetry_epsilon``
-  is the symmetry-deviation ``eps(w)``. ``eigenvalues`` /
+  its irrep (``results.mode_irrep_rank``). ``results.symmetry_epsilon``
+  is ``eps(w)`` on the full correlation grid, and
+  ``results.vdos_irreps`` (with ``results.irrep_labels``) is each
+  irrep's share of the trace on that same grid. ``eigenvalues`` /
   ``eigenvectors`` keep their layout, so all postprocessing works
   unchanged. ``SymmetryBasis`` + ``IrrepBlock`` are the contract
   (unitary ``S`` plus per-irrep column bookkeeping, with ``.npz``
