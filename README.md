@@ -93,8 +93,10 @@ res.mode_irrep_rank[0]    # 0 = largest eigenvalue inside that irrep
 res.symmetry_epsilon      # ε(ω) on every correlation bin
 ```
 
-`symmetry="C3"` builds the `C_n` basis inside `FRESEAN` and fits the axis.
-`cyclic_basis` is the same builder when the basis is needed before the run.
+`symmetry="C3"` builds the `C_n` basis inside `FRESEAN`. The axis is
+fitted from the copies and the reference positions, or taken from
+`symmetry_axis=` when that is given. `cyclic_basis` is the same builder
+when the basis is needed before the run.
 Every other point group (`D_n`, `T`, `O`,
 `I`, …) comes from the point-group backend. That backend is currently
 [PoGroSym](https://github.com/HeydenLabASU-collab/PoGroSym):

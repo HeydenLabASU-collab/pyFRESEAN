@@ -147,6 +147,10 @@ def test_symmetry_argument_validation(universe):
         FRESEAN(u, n_corr=4, symmetry="C3")
     with pytest.raises(ValueError, match="copies"):
         FRESEAN(u, n_corr=4, copies=copies)
+    with pytest.raises(ValueError, match="symmetry_axis"):
+        FRESEAN(u, n_corr=4, symmetry_axis=AXIS)
+    with pytest.raises(ValueError, match="symmetry_axis"):
+        FRESEAN(u, n_corr=4, symmetry=basis, symmetry_axis=AXIS)
     with pytest.raises(ValueError, match="3 copies"):
         FRESEAN(u, n_corr=4, symmetry="C3", copies=copies[:2])
     with pytest.raises(ValueError, match="cyclic group name"):
@@ -169,7 +173,24 @@ def test_cyclic_name_builds_the_same_basis(universe):
     )
     assert analysis.symmetry is not None
     assert analysis.symmetry.meta["order"] == 3
+    assert analysis.symmetry.meta["axis_source"] == "fitted"
     assert np.allclose(analysis.symmetry.S, basis.S)
+    given = FRESEAN(
+        u,
+        n_corr=4,
+        dt=0.004,
+        sigma=10.0,
+        symmetry="C3",
+        copies=copies,
+        reference_positions=reference,
+        symmetry_axis=AXIS,
+    )
+    explicit = cyclic_basis(
+        u.atoms, copies, axis=AXIS, reference_positions=reference
+    )
+    assert given.symmetry is not None
+    assert given.symmetry.meta["axis_source"] == "given"
+    assert np.allclose(given.symmetry.S, explicit.S)
     analysis.run(compute_modes=[0.0])
     assert analysis.results.mode_irreps is not None
 

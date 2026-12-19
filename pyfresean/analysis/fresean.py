@@ -141,9 +141,10 @@ class FRESEAN(AnalysisBase):
         Optional point-group symmetry for the selection. A
         :class:`~pyfresean.symmetry.SymmetryBasis` is used as given.
         A cyclic name such as ``"C3"`` builds that basis here: ``copies``
-        are required, the axis is fitted from ``reference_positions``
-        (or from the selection's current positions), and the result is
-        stored on :attr:`symmetry`. When a basis is set, the eigen step
+        are required, ``symmetry_axis`` is used when given and otherwise
+        fitted from ``reference_positions`` (or from the selection's
+        current positions), and the result is stored on
+        :attr:`symmetry`. When a basis is set, the eigen step
         diagonalizes the group-averaged matrix ``A[C̃(ω)]`` block by block
         in the irreps of the group instead of ``C̃(ω)`` itself; see
         :mod:`pyfresean.symmetry.adapt`. Trajectory reading, the velocity
@@ -163,6 +164,11 @@ class FRESEAN(AnalysisBase):
     reference_positions
         ``(N, 3)`` positions in the aligned frame, used to fit the cyclic
         axis. Defaults to the selection's current positions.
+    symmetry_axis
+        Cyclic symmetry axis ``n̂``. Used only when ``symmetry`` is a
+        cyclic name. Fitted from the copies and ``reference_positions``
+        when omitted. The sign matters: copy ``p`` must be copy ``0``
+        rotated by ``+2πp/n`` about ``n̂``.
     Spectral outputs are configured per :meth:`run` (not at construction).
     See :meth:`run` for ``read_traj``, ``compute_vdos``, ``compute_corr_matrix``,
     and ``compute_modes``.
@@ -402,6 +408,7 @@ class FRESEAN(AnalysisBase):
         symmetry: Optional[Union[SymmetryBasis, str]] = None,
         copies: Optional[Sequence] = None,
         reference_positions: Optional[np.ndarray] = None,
+        symmetry_axis: Optional[np.ndarray] = None,
         source_temperature: Optional[Union[AATemperature, str, Path]] = None,
         **kwargs,
     ):
@@ -434,7 +441,7 @@ class FRESEAN(AnalysisBase):
         self.lag_symmetrization = lag_symmetrization
         self._parallel = build_phase_parallelism(parallel)
         self.symmetry = self._resolve_symmetry(
-            symmetry, copies, reference_positions
+            symmetry, copies, reference_positions, symmetry_axis
         )
         self._symmetry_modes: Optional[SymmetryModes] = None
         self.benchmark: Optional[dict[str, float]] = None
@@ -448,24 +455,32 @@ class FRESEAN(AnalysisBase):
         symmetry: Optional[Union[SymmetryBasis, str]],
         copies: Optional[Sequence],
         reference_positions: Optional[np.ndarray],
+        symmetry_axis: Optional[np.ndarray],
     ) -> Optional[SymmetryBasis]:
         """Return the basis to use, building a ``C_n`` basis from a group name."""
+        extra = (
+            copies is not None
+            or reference_positions is not None
+            or symmetry_axis is not None
+        )
         if symmetry is None:
-            if copies is not None or reference_positions is not None:
+            if extra:
                 raise ValueError(
-                    "copies and reference_positions are only used with symmetry="
+                    "copies, reference_positions and symmetry_axis are "
+                    "only used with symmetry="
                 )
             return None
         if isinstance(symmetry, SymmetryBasis):
-            if copies is not None or reference_positions is not None:
+            if extra:
                 raise ValueError(
-                    "copies and reference_positions are only used when "
-                    "symmetry is a cyclic group name such as 'C3'"
+                    "copies, reference_positions and symmetry_axis are "
+                    "only used when symmetry is a cyclic group name "
+                    "such as 'C3'"
                 )
             basis = symmetry
         elif isinstance(symmetry, str):
             basis = self._cyclic_basis_from_name(
-                symmetry, copies, reference_positions
+                symmetry, copies, reference_positions, symmetry_axis
             )
         else:
             raise TypeError(
@@ -485,6 +500,7 @@ class FRESEAN(AnalysisBase):
         name: str,
         copies: Optional[Sequence],
         reference_positions: Optional[np.ndarray],
+        symmetry_axis: Optional[np.ndarray],
     ) -> SymmetryBasis:
         text = name.strip().upper().replace("_", "")
         if not text.startswith("C") or not text[1:].isdigit():
@@ -509,6 +525,7 @@ class FRESEAN(AnalysisBase):
         return cyclic_basis(
             self.atomgroup,
             copies,
+            axis=symmetry_axis,
             reference_positions=reference_positions,
         )
 
