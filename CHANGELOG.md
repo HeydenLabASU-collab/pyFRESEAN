@@ -43,7 +43,9 @@ The rules for this file:
   ``FRESEAN(..., symmetry=basis)`` or
   ``FRESEAN(..., symmetry="C3", copies=copies)`` diagonalizes the
   group-averaged correlation matrix ``A[C(w)]`` block by block in
-  the irreps of a point group and labels every mode with its irrep
+  the irreps of a point group. For a cyclic name the axis is
+  fitted from the copies, or taken from ``symmetry_axis=`` when
+  that is given. Each mode is labelled with its irrep
   (``results.mode_irreps``), degenerate-partner index
   (``results.mode_degenerate``) and rank in its irrep
   (``results.mode_irrep_rank``). ``results.symmetry_epsilon`` is
@@ -56,19 +58,21 @@ The rules for this file:
   exchange). ``SymmetryBasis.isotypic_projector(label)`` returns
   the orthogonal projector onto one irrep subspace.
   ``cyclic_basis`` builds ``S = R (T_n x I)`` for ``C_n`` with the
-  rotation attached to the copy; ``build_basis`` runs the
-  point-group backend live for any point group
-  (``SYMMETRY_LIBRARY_PATH`` is an uninstalled clone;
+  rotation attached to the copy. The axis is fitted from the
+  reference positions, or taken from ``axis=`` when that is given.
+  ``build_basis`` runs the point-group backend live for any point
+  group (``SYMMETRY_LIBRARY_PATH`` is an uninstalled clone;
   ``library_dir`` is its stored point-group tables) and
   ``load_basis`` / ``from_assembled`` load an ``AssembledBasis`` or
   an ``.npz``, including realified complex pairs.
   ``symmetry_adapted_modes`` / ``symmetry_epsilon`` /
   ``symmetry_spectrum`` / ``group_average`` work on a stored
-  ``corr_matrix``. ``irrep_cv_lines`` and
-  ``write_plumed_irrep_projection_input`` emit the
-  rotation-invariant ``|z| = sqrt(a^2 + b^2)`` CUSTOM variable for
-  ``E`` pairs, and ``write_plumed_metad_input`` accepts ``args`` /
-  ``extra_lines`` to bias them. (PR #TBD)
+  ``corr_matrix``. ``write_plumed_irrep_projection_input`` forms
+  the rotation-invariant ``|z| = sqrt(a^2 + b^2)`` CUSTOM variable
+  for ``E`` pairs and returns the names and lines that
+  ``write_plumed_metad_input`` takes as ``args`` / ``extra_lines``.
+  ``plumed_irrep_cvs`` returns those names and lines for a script
+  that builds the PLUMED input itself. (PR #TBD)
 - Symmetry elements are reported: ``cyclic_basis`` and
   ``build_basis`` record every rotation axis, mirror normal and
   inversion centre read off the operations in the reference frame
@@ -92,15 +96,15 @@ The rules for this file:
   reports ε(ω), modes by irrep and per-mode spectra, then backmaps
   the leading modes onto the protein with ``cg-map.npz`` and the
   all-atom topology used by ``make-cg.py``. Those all-atom modes
-  are written as PLUMED ``|z|`` input and drawn on the protein
-  cartoon. ``examples/input_data/MD-PCNA-CG/`` ships the
-  equilibrated all-atom system and scripts that generate the CG
-  trajectory by IMDv3 streaming, so no all-atom trajectory is
-  written. (PR #TBD)
+  are written as PLUMED ``|z|`` input and drawn as a protein
+  cartoon with bead arrows. ``examples/input_data/MD-PCNA-CG/``
+  ships the equilibrated all-atom system and scripts that generate
+  the CG trajectory by IMDv3 streaming, so no all-atom trajectory
+  is written. (PR #TBD)
 - ``STREAM=0`` in ``examples/input_data/MD-PCNA-CG/run-slurm.sh``
   generates the PCNA data without IMDv3 streaming. It prints the
-  disk space needed (about 2.2 TB for the default 20 ns) and
-  stops if the disk cannot hold it. (PR #TBD)
+  disk space needed (about 1.9 TB plus 0.3 TB for the default
+  20 ns) and stops if the disk cannot hold it. (PR #TBD)
 - Example notebook ``06_propeller-symmetry-adapted``: symmetry-adapted
   FRESEAN on C₃ and C₆ harmonic toy molecules whose normal modes
   and irreps are known analytically.
