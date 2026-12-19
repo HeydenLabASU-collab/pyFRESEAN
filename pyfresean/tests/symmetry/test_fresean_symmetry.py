@@ -3,7 +3,7 @@ import pytest
 
 from pyfresean import FRESEAN, cyclic_basis
 from pyfresean.postprocess import (
-    irrep_cv_lines,
+    plumed_irrep_cvs,
     write_plumed_irrep_projection_input,
     write_plumed_metad_input,
     write_plumed_mode_input,
@@ -218,7 +218,7 @@ def test_plumed_irrep_outputs(universe, tmp_path):
     selected = [a_top] + e_pair
     modes = [res.eigenvectors[0][i].reshape(-1, 3) for i in selected]
     write_plumed_mode_input(u.atoms, modes, str(tmp_path / "modes.pdb"))
-    args = write_plumed_irrep_projection_input(
+    args, extra_lines = write_plumed_irrep_projection_input(
         str(tmp_path / "proj.dat"), irreps, deg, mult, selected
     )
     assert args == ["pca.eig-1", "zE_1"]
@@ -228,17 +228,22 @@ def test_plumed_irrep_outputs(universe, tmp_path):
         in text
     )
     assert "PRINT ARG=pca.eig-1,pca.eig-2,pca.eig-3,zE_1" in text
-    lines, names = irrep_cv_lines(irreps, deg, mult, selected)
     write_plumed_metad_input(
-        str(tmp_path / "metad.dat"), [0.1, 0.2], args=names, extra_lines=lines
+        str(tmp_path / "metad.dat"),
+        [0.1, 0.2],
+        args=args,
+        extra_lines=extra_lines,
     )
     metad = (tmp_path / "metad.dat").read_text()
     assert "ARG=pca.eig-1,zE_1\n" in metad
     assert "SIGMA=0.1,0.2" in metad
-    assert lines[0] in metad
+    assert extra_lines[0] in metad
     with pytest.raises(ValueError, match="missing"):
-        irrep_cv_lines(irreps, deg, mult, [a_top, e_pair[0]])
+        plumed_irrep_cvs(irreps, deg, mult, [a_top, e_pair[0]])
     with pytest.raises(ValueError, match="sigmas"):
         write_plumed_metad_input(
-            str(tmp_path / "bad.dat"), [0.1], args=names, extra_lines=lines
+            str(tmp_path / "bad.dat"),
+            [0.1],
+            args=args,
+            extra_lines=extra_lines,
         )

@@ -1,5 +1,5 @@
 from pyfresean.postprocess.plumed import (
-    irrep_cv_lines,
+    plumed_irrep_cvs,
     plumed_directions,
     projection_standard_deviations,
     write_plumed_irrep_projection_input,
@@ -29,7 +29,7 @@ __all__ = [
     "cartesian_displacements",
     "cluster_mode_indices",
     "interpolate_spectrum",
-    "irrep_cv_lines",
+    "plumed_irrep_cvs",
     "write_plumed_irrep_projection_input",
     "low_frequency_peaks",
     "mode_overlap_matrix",

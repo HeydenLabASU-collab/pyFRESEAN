@@ -258,8 +258,8 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
 ) -> None:
     """Write a well-tempered metadynamics script on the mode projections.
 
-    ``sigmas`` is one positive Gaussian width per mode. The FRESEAN
-    protocol uses half of ``projection_standard_deviations``.
+    ``sigmas`` is one positive Gaussian width per biased variable. The
+    FRESEAN protocol uses half of ``projection_standard_deviations``.
     ``timestep`` and ``deposition`` are in picoseconds. ``PACE`` is
     ``deposition / timestep`` and defaults to 1 ps. Pass a longer
     deposition when the collective variable autocorrelation decays
@@ -271,9 +271,9 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
     ``args`` names the collective variables to bias (default
     ``pca.eig-1 … pca.eig-<len(sigmas)>``); ``extra_lines`` are PLUMED
     lines inserted between ``PCAVARS`` and ``METAD``, for example the
-    ``CUSTOM`` definitions from :func:`irrep_cv_lines` that combine an
-    ``E`` pair into ``|z|``. One ``sigma`` is needed per entry of
-    ``args``.
+    ``CUSTOM`` definitions returned by
+    :func:`write_plumed_irrep_projection_input`. One ``sigma`` is
+    needed per entry of ``args``.
     """
     widths = [float(value) for value in sigmas]
     if not widths or any(
@@ -329,7 +329,7 @@ def write_plumed_metad_input(  # pylint: disable=too-many-arguments
 # ---------------------------------------------------------------------------
 
 
-def irrep_cv_lines(
+def plumed_irrep_cvs(
     irreps: Sequence[str],
     degenerate: Sequence[int],
     irrep_rank: Sequence[int],
@@ -434,19 +434,26 @@ def write_plumed_irrep_projection_input(
     reference: str = "plumed-mode-input.pdb",
     output: str = "plumed-mode-projection.out",
     stride: int = 1000,
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
     """Write a PLUMED script printing irrep-aware mode projections.
 
     Like :func:`write_plumed_projection_input`, but ``E`` pairs written
-    to the mode PDB are printed as ``|z|`` (see :func:`irrep_cv_lines`)
-    alongside their raw ``pca.eig-*`` components. Returns the list of
-    collective-variable names that :func:`write_plumed_metad_input` can
-    take as ``args`` (with the matching ``extra_lines``).
+    to the mode PDB are printed as ``|z|`` (see :func:`plumed_irrep_cvs`)
+    alongside their raw ``pca.eig-*`` components.
+
+    Returns
+    -------
+    args : list of str
+        Collective-variable names for :func:`write_plumed_metad_input`.
+    extra_lines : list of str
+        ``CUSTOM`` lines that define those names, for the same writer.
     """
-    lines, args = irrep_cv_lines(irreps, degenerate, irrep_rank, mode_indices)
+    extra_lines, args = plumed_irrep_cvs(
+        irreps, degenerate, irrep_rank, mode_indices
+    )
     raw = [f"pca.eig-{index}" for index in range(1, len(mode_indices) + 1)]
     printed = ",".join(dict.fromkeys(raw + args))
-    body = "".join(f"{line}\n" for line in lines)
+    body = "".join(f"{line}\n" for line in extra_lines)
     if body:
         body = (
             "\n# Rotation-invariant combinations of degenerate partners\n"
@@ -462,4 +469,4 @@ def write_plumed_irrep_projection_input(
     )
     with open(path, "w", encoding="utf-8") as writer:
         writer.write(text)
-    return args
+    return args, extra_lines

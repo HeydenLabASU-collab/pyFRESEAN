@@ -115,10 +115,11 @@ basis = build_basis(
 basis = load_basis("basis_D3.npz")
 ```
 
-The exchange format is documented in `pyfresean.symmetry.pointgroup`. For
-metadynamics on an `E` pair use `irrep_cv_lines` to form the
-rotation-invariant `|z| = sqrt(a² + b²)` and pass its lines to
-`write_plumed_metad_input(..., args=..., extra_lines=...)`.
+The exchange format is documented in `pyfresean.symmetry.pointgroup`.
+`write_plumed_irrep_projection_input` prints the raw mode projections
+and the rotation-invariant `|z| = sqrt(a² + b²)` of each `E` pair.
+It returns the names and `CUSTOM` lines that
+`write_plumed_metad_input` takes as `args` and `extra_lines`.
 
 ### Tests
 
