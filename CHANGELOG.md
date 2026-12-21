@@ -51,6 +51,16 @@ The rules for this file:
   coarse-grained FRESEAN run. (PR #28)
 
 ### Changed
+- Example notebook 01 is now
+  ``01_AA-alanine-dipeptide-solution-300K``. It analyzes alanine
+  dipeptide in TIP3P water at 300 K. Peptide bonds are unconstrained
+  and the timestep is 0.5 fs; TIP3P stays rigid. The GROMACS
+  scripts in
+  ``examples/input_data/MD-alanine-dipeptide-solution-300K/``
+  generate the trajectory. The notebook reads the solute-only
+  postprocessed files and uses ``n_constraints=6``. Gas-phase
+  trajectory files remain for the tests. Example READMEs and the
+  notebook 02/04 links use the new notebook 01 name.
 - Example notebooks denote the VDOS by ``I(\\omega)`` instead of
   ``g(\\omega)``, including per-mode ``I_k(\\omega)``. (PR #28)
 - ``cg_universe`` and ``build_universe`` take ``parallel`` with one phase,
