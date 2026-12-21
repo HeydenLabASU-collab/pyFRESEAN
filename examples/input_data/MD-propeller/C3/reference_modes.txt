@@ -1,0 +1,26 @@
+# C3 propeller, alpha=24.00 deg, chiral (C_n)
+# N=6 beads, D=18 DOF, mass=12.0110 amu, k_bond=10000.0
+# ||[D(C_n),K]||/||K|| = 4.90e-16   (must be ~0: structure is C_n symmetric)
+# chiral: True
+# zero modes = 6   (must be exactly 6: T+R only, structure is rigid)
+# Multiplicities expected from the regular representation: A:6, E1:12   (E counted as 2 DOF per pair)
+#
+# mode  omega(cm^-1)       A      E1   (irrep weights)
+    1        0.000   0.016   0.984
+    2        0.000   0.221   0.779
+    3        0.000   0.495   0.505
+    4        0.000   0.387   0.613
+    5        0.000   0.188   0.812
+    6        0.000   0.694   0.306
+    7      104.960   0.000   1.000
+    8      104.960   0.000   1.000
+    9      116.121   1.000   0.000
+   10      183.843   0.000   1.000
+   11      183.843   0.000   1.000
+   12      188.695   1.000   0.000
+   13      258.355   0.000   1.000
+   14      258.355   0.000   1.000
+   15      302.820   1.000   0.000
+   16      315.630   0.000   1.000
+   17      315.630   0.000   1.000
+   18      375.220   1.000   0.000
