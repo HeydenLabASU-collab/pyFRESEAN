@@ -60,7 +60,7 @@ The rules for this file:
   generate the trajectory. The notebook reads the solute-only
   postprocessed files and uses ``n_constraints=6``. Gas-phase
   trajectory files remain for the tests. Example READMEs and the
-  notebook 02/04 links use the new notebook 01 name.
+  notebook 02/04 links use the new notebook 01 name. (PR #31)
 - Example notebooks denote the VDOS by ``I(\\omega)`` instead of
   ``g(\\omega)``, including per-mode ``I_k(\\omega)``. (PR #28)
 - ``cg_universe`` and ``build_universe`` take ``parallel`` with one phase,
