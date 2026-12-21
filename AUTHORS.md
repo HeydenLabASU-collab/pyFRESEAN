@@ -21,3 +21,4 @@ The rules for this file:
 
 **2026**
 - Amruthesh Thirumalaiswamy <@amruthesht>
+- Nicholas S.M. Herringer <@nherringer>
