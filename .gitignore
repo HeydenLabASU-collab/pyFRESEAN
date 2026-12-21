@@ -108,8 +108,11 @@ examples/output_data/*
 # Example trajectory inputs (see examples/input_data/README.md)
 examples/input_data/MD-HEWL-303K/input_data/output/
 examples/input_data/**/output/
+examples/input_data/**/setup/
 examples/input_data/**/*.trr
 examples/input_data/**/*.tpr
+examples/input_data/**/mdout.mdp
+examples/input_data/**/#*#
 
 # mypy
 .mypy_cache/
