@@ -1,0 +1,41 @@
+; Alanine dipeptide in water, 300 K — 0.1 ns NPT production (TRR with velocities)
+; dt = 0.0005 ps; nstxout = nstvout = 8 -> frame every 0.004 ps (matches notebook DT)
+; Peptide bonds are unconstrained. TIP3P remains rigid through SETTLE.
+
+integrator              = md
+dt                      = 0.0005
+nsteps                  = 200000
+nstxout                 = 8
+nstvout                 = 8
+nstfout                 = 0
+nstcalcenergy           = 100
+nstenergy               = 1000
+nstlog                  = 1000
+;
+cutoff-scheme           = Verlet
+nstlist                 = 20
+vdwtype                 = Cut-off
+vdw-modifier            = Force-switch
+rvdw_switch             = 0.8
+rvdw                    = 1.0
+rlist                   = 1.0
+rcoulomb                = 1.0
+coulombtype             = PME
+;
+tcoupl                  = v-rescale
+tc_grps                 = SOLU SOLV
+tau_t                   = 0.1 0.1
+ref_t                   = 300 300
+;
+pcoupl                  = C-rescale
+pcoupltype              = isotropic
+tau_p                   = 2.0
+compressibility         = 4.5e-5
+ref_p                   = 1.0
+;
+constraints             = none
+continuation            = yes
+;
+nstcomm                 = 100
+comm_mode               = linear
+comm_grps               = SOLU SOLV

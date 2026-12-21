@@ -4,16 +4,18 @@ Trajectory and reference files for the example notebooks.
 
 | Path | Contents |
 |------|----------|
-| `MD-alanine-dipeptide-300K/` | Gas-phase ala dipeptide `topol.tpr` / `traj.trr` / `min.xyz` (notebook 01; downloaded by the notebook if missing) |
+| `MD-alanine-dipeptide-solution-300K/` | Alanine dipeptide in water MD inputs and scripts (`run-slurm.sh`, `postprocess-solute.sh`, `ala-dipeptide.pdb`, `input/`) |
+| `MD-alanine-dipeptide-300K/` | Gas-phase ala dipeptide `topol.tpr` / `traj.trr` / `min.xyz` (kept for tests and older workflows) |
 | `MD-HEWL-303K/` | HEWL solution MD inputs and scripts (`run-slurm.sh`, `postprocess-prot.sh`, `1hel.pdb`, `input/`) |
 
 ## Trajectory files
 
-Trajectory files are not in the git repository (`*.trr` and `*.tpr` are gitignored). Only small reference structures (e.g. `1hel.pdb`, `min.xyz` when committed) live here.
+Trajectory files are not in the git repository (`*.trr` and `*.tpr` are gitignored). Only small reference structures (e.g. `1hel.pdb`, `ala-dipeptide.pdb`, `start.gro`) live here.
 
-### Alanine dipeptide (notebook 01)
+### Alanine dipeptide in solution (notebook 01)
 
-Run the notebook — it downloads missing `topol.tpr` / `traj.trr` from Dropbox URLs in the first code cell.
+1. Run [`MD-alanine-dipeptide-solution-300K/run-slurm.sh`](MD-alanine-dipeptide-solution-300K/run-slurm.sh) to produce `MD-alanine-dipeptide-solution-300K/output/run.tpr` and `run.trr`.
+2. Notebook 01 also needs solute-only, PBC-corrected files from [`MD-alanine-dipeptide-solution-300K/postprocess-solute.sh`](MD-alanine-dipeptide-solution-300K/postprocess-solute.sh) (`topol_solute.tpr`, `sample-NPT_solute_pbc.trr`).
 
 ### HEWL (notebooks 02–04)
 
